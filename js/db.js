@@ -4,6 +4,9 @@
   const real = !!(cfg.SUPABASE_URL && cfg.SUPABASE_KEY);
   const POINTS = { back: "หลัง", sacrum: "ก้นกบ", knee: "เข่า", heel: "ส้นเท้า", ankle: "ตาตุ่ม" };
 
+  const NURSE_DOMAIN = "mail.rmutt.ac.th";
+  const ROLES = { admin: "แอดมินพยาบาล", nurse: "พยาบาล", patient: "ผู้ป่วย / ญาติ" };
+
   /* ---------------- Supabase ---------------- */
   function supa() {
     const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
@@ -45,16 +48,16 @@
     };
   }
 
-  /* ---------------- Demo (mirrors supabase/schema.sql) ---------------- */
+  /* ---------------- Demo (mirrors supabase/schema.sql + update-01-admin.sql) ---------------- */
   function demo() {
-    const KEY = "pc2_demo_v2";
+    const KEY = "pc2_demo_v3";
     const uid = () => (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
     const iso = (ms) => new Date(ms === undefined ? Date.now() : ms).toISOString();
     const MIN = 60000;
     let mem = null;
 
     function seed() {
-      const n = "u-nurse", pu = "u-patient", p1 = "p-1", p2 = "p-2", now = Date.now();
+      const n = "u-nurse", ad = "u-admin", st = "u-student", pu = "u-patient", p1 = "p-1", p2 = "p-2", now = Date.now();
       const readings = [];
       for (let h = 30 * 24; h > 0; h -= 1) {
         const side = Math.floor(h / 2) % 2;
@@ -66,10 +69,12 @@
       return {
         session: null,
         profiles: [
+          { id: ad, email: "admin@demo.local", full_name: "แอดมินพยาบาล ตัวอย่าง", phone: "", role: "admin", nurse_request: false, created_at: iso() },
+          { id: st, email: "student@" + NURSE_DOMAIN, full_name: "นักศึกษา รออนุมัติ", phone: "", role: "patient", nurse_request: true, created_at: iso() },
           { id: n, email: "nurse@demo.local", full_name: "พยาบาล ตัวอย่าง", phone: "", role: "nurse" },
           { id: pu, email: "patient@demo.local", full_name: "ผู้ป่วย ทดสอบหนึ่ง", phone: "", role: "patient" }],
         patients: [patient(p1, "HN-0001", "ผู้ป่วย ทดสอบหนึ่ง", { user_id: pu }), patient(p2, "HN-0002", "ผู้ป่วย ทดสอบสอง", { room: "302", bed: "B", gender: "หญิง" })],
-        relatives: [], settings: [{ id: 1, pressure_on: 600, moisture_wet: 2000, wet_confirm_sec: 5, offline_sec: 60 }],
+        relatives: [], signup_rules: [{ id: 1, nurse_domain: NURSE_DOMAIN, auto_nurse: false }], settings: [{ id: 1, pressure_on: 600, moisture_wet: 2000, wet_confirm_sec: 5, offline_sec: 60 }],
         devices: [{ id: "body-01", kind: "body", patient_id: p1, last_seen: null, latest: {}, state: {} }, { id: "foot-01", kind: "foot", patient_id: p1, last_seen: null, latest: {}, state: {} }],
         device_keys: { "body-01": "demo", "foot-01": "demo" },
         readings, alerts: [], nursing_records: [], wounds: [], braden: [],
@@ -90,7 +95,9 @@
     // session is per tab so a nurse tab and a patient tab can run side by side
     const sess = { get: () => { try { return sessionStorage.getItem(KEY + "_u"); } catch (e) { return sess.v; } }, set: (v) => { sess.v = v; try { v ? sessionStorage.setItem(KEY + "_u", v) : sessionStorage.removeItem(KEY + "_u"); } catch (e) { /* ignore */ } } };
     const me = (db) => db.profiles.find((p) => p.id === sess.get()) || null;
-    const isNurse = (db) => me(db) && me(db).role === "nurse";
+    const isNurse = (db) => !!me(db) && ["nurse", "admin"].includes(me(db).role);
+    const isAdmin = (db) => !!me(db) && me(db).role === "admin";
+    const needAdmin = (db) => { if (!isAdmin(db)) throw new Error("เฉพาะแอดมินพยาบาล"); };
     const can = (db, pid) => isNurse(db) || db.patients.some((p) => p.id === pid && me(db) && p.user_id === me(db).id);
     const needNurse = (db) => { if (!isNurse(db)) throw new Error("เฉพาะพยาบาล"); };
 
@@ -149,6 +156,16 @@
         db.patients.forEach((p) => { if (p.user_id === u.id) p.user_id = null; });
         db.patients.find((p) => p.id === a.p_patient).user_id = u.id;
       },
+      set_user_role(db, a) {
+        needAdmin(db);
+        const u = db.profiles.find((p) => p.id === a.p_user);
+        if (!u) throw new Error("ไม่พบบัญชีนี้");
+        if (!ROLES[a.p_role]) throw new Error("บทบาทไม่ถูกต้อง");
+        if (u.role === "admin" && a.p_role !== "admin" && db.profiles.filter((p) => p.role === "admin").length <= 1) throw new Error("ต้องมีแอดมินอย่างน้อย 1 คน");
+        u.role = a.p_role; u.nurse_request = false;
+        db.patients.forEach((p) => { if (a.p_role === "patient") { if (p.assigned_nurse === u.id) p.assigned_nurse = null; } else if (p.user_id === u.id) p.user_id = null; });
+      },
+      set_signup_rule(db, a) { needAdmin(db); db.signup_rules[0].auto_nurse = !!a.p_auto; },
       mark_read(db, a) { if (can(db, a.p_patient)) db.messages.forEach((m) => { if (m.patient_id === a.p_patient && !m.read_at && m.sender_id !== sess.get()) m.read_at = iso(); }); },
       log_access(db) { if (me(db)) db.access_log.push({ id: uid(), user_id: sess.get(), at: iso() }); },
       sensor_trend(db, a) {
@@ -196,6 +213,7 @@
     const NURSE_ONLY_WRITE = ["patients", "relatives", "settings", "devices", "nursing_records", "wounds", "braden", "schedules"];
     function visible(db, table, r) {
       if (!me(db)) return false;
+      if (table === "signup_rules") return isAdmin(db);
       if (isNurse(db) || table === "settings") return true;
       if (table === "profiles") return r.id === me(db).id;
       if (table === "access_log") return false;
@@ -207,7 +225,7 @@
       mode: "demo",
       async user() { return me(load()); },
       async signIn(email) { tx((db) => { const u = db.profiles.find((p) => p.email.toLowerCase() === email.trim().toLowerCase()); if (!u) throw new Error("ไม่พบบัญชีนี้ในโหมดทดลอง"); sess.set(u.id); }); },
-      async signUp({ email, full_name, phone }) { tx((db) => { if (db.profiles.some((p) => p.email === email)) throw new Error("อีเมลนี้ถูกใช้แล้ว"); db.profiles.push({ id: uid(), email, full_name, phone, role: "patient" }); }); return "สมัครสำเร็จ (โหมดทดลอง)"; },
+      async signUp({ email, full_name, phone }) { tx((db) => { if (db.profiles.some((p) => p.email === email)) throw new Error("อีเมลนี้ถูกใช้แล้ว"); const rule = db.signup_rules[0], match = email.split("@")[1]?.toLowerCase() === rule.nurse_domain; db.profiles.push({ id: uid(), email, full_name, phone, role: match && rule.auto_nurse ? "nurse" : "patient", nurse_request: match && !rule.auto_nurse, created_at: iso() }); }); return "สมัครสำเร็จ (โหมดทดลอง)"; },
       async signOut() { sess.set(null); },
       async list(table, o = {}) {
         const db = load();
@@ -228,6 +246,7 @@
       async update(table, id, patch) {
         return tx((db) => {
           needNurse(db);
+          if (table === "profiles" || table === "signup_rules") throw new Error("ไม่มีสิทธิ์");
           const r = db[table].find((x) => x.id === id), old = r.turn_interval_min;
           Object.assign(r, patch);
           if (table === "patients" && r.turn_interval_min !== old) r.turn_due_at = iso((r.last_turn_at ? Date.parse(r.last_turn_at) : Date.now()) + r.turn_interval_min * MIN);
@@ -246,5 +265,7 @@
   }
 
   window.POINTS = POINTS;
+  window.ROLES = ROLES;
+  window.NURSE_DOMAIN = NURSE_DOMAIN;
   window.DB = real ? supa() : demo();
 })();

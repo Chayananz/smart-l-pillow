@@ -89,7 +89,7 @@ const PAGES = {
     const load = async () => { all = await DB.list("patients", { order: "hn", asc: true }); draw(); };
     search.addEventListener("input", draw);
     async function edit(p) {
-      const nurses = (await DB.list("profiles", { eq: { role: "nurse" } })).map((n) => [n.id, n.full_name || n.email]);
+      const nurses = (await DB.list("profiles")).filter((n) => n.role !== "patient").map((n) => [n.id, n.full_name || n.email]);
       const fields = [{ n: "hn", label: "รหัสประจำตัวผู้ป่วย (HN)", required: true }, { n: "full_name", label: "ชื่อ-นามสกุล", required: true }, { n: "birth_date", label: "วันเกิด", type: "date" },
         { n: "gender", label: "เพศ", type: "select", options: [["", "ไม่ระบุ"], ["ชาย", "ชาย"], ["หญิง", "หญิง"]] }, { n: "ward", label: "หอผู้ป่วย" }, { n: "room", label: "ห้อง" }, { n: "bed", label: "เตียง" },
         { n: "admitted_on", label: "วันที่เข้ารับการรักษา", type: "date" }, { n: "wound_site", label: "ตำแหน่งแผลกดทับ" },
@@ -230,8 +230,60 @@ const PAGES = {
     await refresh(); return refresh;
   },
 
+  async users(root, ctx) {
+    const stats = h("div", { class: "stats" }), pending = h("div"), list = h("div"), rule = h("div");
+    const search = h("input", { type: "search", placeholder: "ค้นหาชื่อหรืออีเมล", "aria-label": "ค้นหาบัญชี", oninput: () => draw() });
+    const filter = h("select", { "aria-label": "กรองตามบทบาท", onchange: () => draw() }, h("option", { value: "" }, "ทุกบทบาท"), Object.entries(ROLES).map(([v, l]) => h("option", { value: v }, l)));
+    let people = [], patients = [], rules = null, last = "";
+    const name = (u) => u.full_name || u.email || "-";
+    const change = async (u, role) => {
+      await DB.rpc("set_user_role", { p_user: u.id, p_role: role });
+      toast(`บันทึกแล้ว: ${name(u)} เป็น${ROLES[role]}`);
+      if (u.id === ctx.user.id) return ctx.restart();
+      await load(true);
+    };
+    const roleSelect = (u) => {
+      const el = h("select", { "aria-label": "บทบาทของ " + name(u), "data-user": u.email }, Object.entries(ROLES).map(([v, l]) => h("option", { value: v }, l)));
+      el.value = u.role;
+      el.addEventListener("change", () => run(async () => {
+        const warn = u.id === ctx.user.id ? "\nนี่คือบัญชีของคุณเอง คุณอาจเข้าหน้านี้ไม่ได้อีก" : "";
+        if (!confirm(`เปลี่ยน ${name(u)} (${u.email}) เป็น "${ROLES[el.value]}"?${warn}`)) { el.value = u.role; return; }
+        try { await change(u, el.value); } catch (e) { el.value = u.role; throw e; }
+      }));
+      return el;
+    };
+    function draw() {
+      const q = search.value.trim().toLowerCase();
+      const rows = people.filter((u) => (!filter.value || u.role === filter.value) && (!q || `${u.full_name} ${u.email}`.toLowerCase().includes(q)));
+      set(list, table(["ชื่อ", "อีเมล", "โทรศัพท์", "บทบาท", "ผูกกับผู้ป่วย"], rows.map((u) => [name(u), u.email || "-", u.phone || "-", roleSelect(u), patients.find((p) => p.user_id === u.id)?.full_name || "-"]), "ไม่พบบัญชี"));
+    }
+    async function load(force) {
+      const [a, b, c] = await Promise.all([DB.list("profiles", { order: "email", asc: true }), DB.list("patients"), DB.list("signup_rules")]);
+      const key = JSON.stringify([a, b.map((p) => [p.id, p.user_id, p.full_name]), c]);
+      if (!force && key === last) return;   // keep open menus and typing intact while nothing changed
+      last = key; people = a; patients = b; rules = c[0];
+      const count = (r) => people.filter((u) => u.role === r).length, wait = people.filter((u) => u.nurse_request);
+      const stat = (n, l) => h("div", { class: "stat" }, h("strong", {}, n), h("span", {}, l));
+      set(stats, stat(count("admin"), ROLES.admin), stat(count("nurse"), ROLES.nurse), stat(wait.length, "รออนุมัติ"), stat(count("patient") - wait.length, ROLES.patient));
+      set(pending, table(["ชื่อ", "อีเมล", "โทรศัพท์", "สมัครเมื่อ", ""], wait.map((u) => [name(u), u.email, u.phone || "-", fmt(u.created_at), h("div", { class: "row" },
+        h("button", { class: "btn small primary", "data-approve": u.email, onclick: () => confirm(`ยืนยันว่า ${u.email} เป็นพยาบาลจริง และให้สิทธิ์ดูข้อมูลผู้ป่วยทุกคน?`) && run(() => change(u, "nurse")) }, "อนุมัติ"),
+        h("button", { class: "btn small danger", "data-reject": u.email, onclick: () => confirm(`ไม่อนุมัติ ${u.email}?`) && run(() => change(u, "patient")) }, "ไม่อนุมัติ"))]), "ไม่มีคำขอรออนุมัติ"));
+      if (!rules) return;
+      const auto = rules.auto_nurse;
+      set(rule, h("p", {}, `อีเมล @${rules.nurse_domain} ที่สมัครใหม่: `, badge(auto ? "เป็นพยาบาลทันที" : "รออนุมัติ", auto ? "warn" : "ok")),
+        h("p", { class: "note" }, "โดเมนนี้เป็นอีเมลนักศึกษาทุกคณะ และถ้าปิด Confirm email ใน Supabase ใครก็พิมพ์อีเมลที่ไม่ใช่ของตัวเองสมัครได้ แนะนำให้ใช้แบบรออนุมัติ"),
+        h("button", { class: "btn" + (auto ? " primary" : ""), id: "rule-toggle", onclick: () => {
+          if (!auto && !confirm("เปิดให้เป็นพยาบาลทันที?\nผู้สมัครด้วยโดเมนนี้จะเห็นข้อมูลผู้ป่วยทุกคนโดยไม่มีใครตรวจ ควรเปิด Confirm email ใน Supabase ก่อน")) return;
+          run(async () => { await DB.rpc("set_signup_rule", { p_auto: !auto }); await load(true); });
+        } }, auto ? "เปลี่ยนเป็นแบบรออนุมัติ" : "เปลี่ยนเป็นพยาบาลทันที"));
+      draw();
+    }
+    set(root, stats, card("รออนุมัติเป็นพยาบาล", pending), card("บัญชีทั้งหมด", h("div", { class: "row filters" }, search, filter), list), card("กฎการสมัคร", rule));
+    await load(true); return () => load(false);
+  },
+
   async account(root, ctx) {
-    set(root, card("บัญชีของฉัน", table(["รายการ", "ข้อมูล"], [["ชื่อ", ctx.user.full_name || "-"], ["อีเมล", ctx.user.email], ["โทรศัพท์", ctx.user.phone || "-"], ["สิทธิ์", ctx.nurse ? "พยาบาล" : "ผู้ป่วย"]]),
+    set(root, card("บัญชีของฉัน", h("dl", { class: "info" }, [["ชื่อ", ctx.user.full_name || "-"], ["อีเมล", ctx.user.email], ["โทรศัพท์", ctx.user.phone || "-"], ["สิทธิ์", ROLES[ctx.user.role]]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => ctx.logout() }, "ออกจากระบบ"),
         DB.mode === "demo" ? h("button", { class: "btn danger", onclick: () => { if (confirm("ลบข้อมูลทดลองทั้งหมดและเริ่มใหม่?")) { DB.reset(); location.reload(); } } }, "รีเซ็ตข้อมูลทดลอง") : null)));
   }
@@ -246,7 +298,7 @@ function simulator(p) {
     const devices = await DB.list("devices", { eq: { patient_id: SIM.pid } });
     if (!devices.length) throw new Error("ผู้ป่วยรายนี้ยังไม่มีอุปกรณ์");
     for (const d of devices) {
-      const demoKeys = JSON.parse(localStorage.getItem("pc2_demo_v2") || "{}").device_keys || { "body-01": "demo", "foot-01": "demo" };
+      const demoKeys = JSON.parse(localStorage.getItem("pc2_demo_v3") || "{}").device_keys || { "body-01": "demo", "foot-01": "demo" };
       await DB.rpc("ingest_reading", { p_device_id: d.id, p_device_key: demoKeys[d.id], ...(d.kind === "body" ? { p_back: SIM.back, p_sacrum: SIM.sacrum, p_knee: SIM.knee, p_moisture: SIM.moisture } : { p_heel: SIM.heel, p_ankle: SIM.ankle }) });
     }
   };

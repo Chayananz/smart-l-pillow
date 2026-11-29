@@ -23,7 +23,7 @@ const empty = (t) => h("div", { class: "empty" }, t);
 const badge = (t, c) => h("span", { class: "badge " + (c || "") }, t);
 function table(heads, rows, none) {
   if (!rows.length) return empty(none || "ยังไม่มีข้อมูล");
-  return h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, heads.map((x) => h("th", {}, x)))), h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))))));
+  return h("div", { class: "scroll" }, h("table", { class: "stack" }, h("thead", {}, h("tr", {}, heads.map((x) => h("th", {}, x)))), h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c, i) => h("td", { "data-label": heads[i] || null }, c)))))));
 }
 
 /* form([{n,label,type,options:[[value,label]],required,min,max,step,wide}], submitLabel, onSubmit(data, formEl), values) */
@@ -78,7 +78,8 @@ const photoBtn = (path, label) => (path ? h("button", { class: "btn small", type
 function lineChart(series, { max, from, to, threshold } = {}) {
   const pts = series.flatMap((s) => s.points);
   if (!pts.length) return empty("ยังไม่มีข้อมูลในช่วงนี้");
-  const NS = "http://www.w3.org/2000/svg", W = 720, H = 200, L = 44, R = 10, T = 10, B = 26;
+  // a narrower drawing on phones keeps the axis text readable
+  const NS = "http://www.w3.org/2000/svg", W = window.innerWidth < 600 ? 360 : 720, H = 200, L = 44, R = 10, T = 10, B = 26;
   const s = (tag, a, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text !== undefined) e.textContent = text; return e; };
   const x0 = from ?? Math.min(...pts.map((p) => p[0])), x1 = to ?? Math.max(...pts.map((p) => p[0]));
   const top = max ?? Math.max(1, Math.ceil(Math.max(...pts.map((p) => p[1])) * 1.15));
