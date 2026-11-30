@@ -1,8 +1,8 @@
 (function () {
   const root = document.getElementById("app");
-  const MENU = [["overview", "ภาพรวม", 1], ["monitor", "เฝ้าระวังเซ็นเซอร์", 0], ["alerts", "การแจ้งเตือน", 0], ["patients", "ข้อมูลผู้ป่วย", 1], ["records", "บันทึกการดูแล", 0], ["wounds", "แผลกดทับ", 0], ["braden", "Braden Scale", 0], ["schedules", "ตารางการดูแล", 0], ["chat", "แชตทีมดูแล", 0], ["devices", "อุปกรณ์และเกณฑ์", 1], ["users", "จัดการผู้ใช้", 2], ["account", "บัญชีของฉัน", 0]];
+  const MENU = [["overview", "ภาพรวม", 1], ["monitor", "เฝ้าระวังเซ็นเซอร์", 0], ["alerts", "การแจ้งเตือน", 0], ["patients", "ข้อมูลผู้ป่วย", 3], ["records", "บันทึกการดูแล", 0], ["wounds", "แผลกดทับ", 0], ["braden", "Braden Scale", 0], ["schedules", "ตารางการดูแล", 0], ["chat", "แชตทีมดูแล", 0], ["devices", "อุปกรณ์และเกณฑ์", 1], ["users", "จัดการผู้ใช้", 2], ["account", "บัญชีของฉัน", 0]];
   const PER_PATIENT = ["monitor", "records", "wounds", "braden", "schedules", "chat"];
-  let user = null, patients = [], pid = null, page = "overview", refresh = null, timers = [], seen = null, seq = 0;
+  let user = null, patients = [], pid = null, page = "overview", refresh = null, timers = [], seen = null, seq = 0, familyOn = false;
 
   function authScreen(register) {
     const demo = DB.mode === "demo";
@@ -19,7 +19,9 @@
   }
 
   const ctx = {
-    get user() { return user; }, get nurse() { return user.role === "nurse" || user.role === "admin"; }, get admin() { return user.role === "admin"; }, restart() { return start(); }, get patients() { return patients; }, get patient() { return patients.find((p) => p.id === pid); },
+    get user() { return user; }, get nurse() { return user.role === "nurse" || user.role === "admin"; }, get admin() { return user.role === "admin"; }, get familyOn() { return familyOn; },
+    // may fill in care data: nurses always, family accounts for their own patient
+    get canEdit() { return this.nurse || (familyOn && user.role === "patient" && !user.nurse_request); }, restart() { return start(); }, get patients() { return patients; }, get patient() { return patients.find((p) => p.id === pid); },
     go(next, patientId) { if (patientId) pid = patientId; run(() => show(next)); },
     async reloadPatients() { patients = await DB.list("patients", { order: "hn", asc: true }); if (!patients.some((p) => p.id === pid)) pid = patients[0]?.id || null; },
     async logout() { timers.forEach(clearInterval); clearInterval(SIM.timer); SIM.timer = null; refresh = null; document.body.classList.remove("locked"); await DB.signOut(); user = null; seen = null; authScreen(false); }
@@ -28,7 +30,7 @@
   async function show(next) {
     const mine = ++seq; page = next; refresh = null;
     await ctx.reloadPatients();
-    const allowed = MENU.filter((m) => !m[2] || (m[2] === 1 ? ctx.nurse : ctx.admin));
+    const allowed = MENU.filter((m) => !m[2] || (m[2] === 1 ? ctx.nurse : m[2] === 2 ? ctx.admin : ctx.canEdit));
     if (!allowed.some((m) => m[0] === page)) page = allowed[0][0];
     if (page !== "monitor") { clearInterval(SIM.timer); SIM.timer = null; }
     const main = h("div", { class: "content" });
@@ -57,7 +59,12 @@
     set(root, layout);
     window.scrollTo(0, 0);
     await poll();
-    if (PER_PATIENT.includes(page) && !ctx.patient) { set(main, empty(ctx.nurse ? "ยังไม่มีผู้ป่วย" : "บัญชีนี้ยังไม่ผูกกับทะเบียนผู้ป่วย กรุณาแจ้งพยาบาลให้ผูกอีเมลของคุณ")); return; }
+    if (PER_PATIENT.includes(page) && !ctx.patient) {
+      if (ctx.nurse) set(main, empty("ยังไม่มีผู้ป่วย"));
+      else if (ctx.canEdit) set(main, card("ยังไม่มีข้อมูลผู้ป่วย", h("p", {}, "กรอกข้อมูลผู้ป่วยก่อน จึงจะบันทึกการดูแลได้ ถ้าพยาบาลลงทะเบียนผู้ป่วยไว้แล้ว ให้แจ้งพยาบาลผูกอีเมลของคุณแทน"), h("button", { class: "btn primary", onclick: () => ctx.go("patients") }, "กรอกข้อมูลผู้ป่วย")));
+      else set(main, empty("บัญชีนี้ยังไม่ผูกกับทะเบียนผู้ป่วย กรุณาแจ้งพยาบาลให้ผูกอีเมลของคุณ"));
+      return;
+    }
     const r = await PAGES[page](main, ctx);
     if (mine === seq) refresh = r || null;
   }
@@ -77,12 +84,14 @@
     timers.forEach(clearInterval);
     let busy = false;
     timers = [setInterval(async () => { if (busy || !user) return; busy = true; try { await poll(); if (refresh) await refresh(); } catch (e) { console.error(e); } busy = false; }, 3000),
-      setInterval(() => { if (user && ctx.nurse) DB.rpc("tick").catch(console.error); }, 15000),
+      setInterval(() => { if (user && ctx.canEdit) DB.rpc("tick").catch(console.error); }, 15000),
       // pick up a role change made by an admin without signing in again
       setInterval(async () => { try { const u = user && await DB.user(); if (u && user && (u.role !== user.role || !!u.nurse_request !== !!user.nurse_request)) await start(); } catch (e) { console.error(e); } }, 10000)];
-    if (ctx.nurse) await DB.rpc("tick");
+    familyOn = await DB.familyWrite().catch(() => false);
+    if (ctx.canEdit) await DB.rpc("tick");
+    await ctx.reloadPatients();
     document.addEventListener("click", () => { if (window.Notification && Notification.permission === "default") Notification.requestPermission(); }, { once: true });
-    await show(ctx.nurse ? "overview" : "monitor");
+    await show(ctx.nurse ? "overview" : ctx.canEdit && !patients.length ? "patients" : "monitor");
   }
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;

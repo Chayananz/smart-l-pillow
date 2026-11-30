@@ -13,6 +13,8 @@
     const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
     return {
       mode: "supabase",
+      // false until supabase/update-02-family.sql has been run
+      async familyWrite() { return !(await sb.rpc("family_write_enabled")).error; },
       async user() {
         const { data } = await sb.auth.getSession();
         if (!data.session) return null;
@@ -48,7 +50,7 @@
     };
   }
 
-  /* ---------------- Demo (mirrors supabase/schema.sql + update-01-admin.sql) ---------------- */
+  /* ---------------- Demo (mirrors supabase/schema.sql + update-01 + update-02) ---------------- */
   function demo() {
     const KEY = "pc2_demo_v3";
     const uid = () => (crypto.randomUUID ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -100,6 +102,9 @@
     const needAdmin = (db) => { if (!isAdmin(db)) throw new Error("เฉพาะแอดมินพยาบาล"); };
     const can = (db, pid) => isNurse(db) || db.patients.some((p) => p.id === pid && me(db) && p.user_id === me(db).id);
     const needNurse = (db) => { if (!isNurse(db)) throw new Error("เฉพาะพยาบาล"); };
+    const needAccess = (db, pid) => { if (!can(db, pid)) throw new Error("ไม่มีสิทธิ์"); };
+    const stamp = (who) => ({ recorder_name: who.full_name, recorder_role: who.role });
+    const newHn = () => "HOME-" + uid().replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase();
 
     function raise(db, pid, type, point, message) {
       if (!db.alerts.some((a) => a.patient_id === pid && a.type === type && a.point === point && !a.resolved_at))
@@ -140,7 +145,7 @@
         d.state = st; d.latest = v; d.last_seen = iso(now);
         return { ok: true, assigned: !!p };
       },
-      tick(db) { if (isNurse(db)) db.patients.forEach((p) => checkTurn(db, p)); },
+      tick(db) { db.patients.filter((p) => can(db, p.id)).forEach((p) => checkTurn(db, p)); },
       register_device(db, a) {
         needNurse(db);
         if (!/^[A-Za-z0-9_-]{3,40}$/.test(a.p_id)) throw new Error("รหัสอุปกรณ์ใช้ได้เฉพาะ A-Z 0-9 _ - ยาว 3-40 ตัว");
@@ -187,16 +192,21 @@
     function onInsert(db, table, row) {
       const who = me(db);
       if (table === "patients") {
+        if (!isNurse(db)) {
+          if (who.role !== "patient" || who.nurse_request) throw new Error("ไม่มีสิทธิ์");
+          if (db.patients.some((p) => p.user_id === who.id)) throw new Error("บัญชีนี้มีข้อมูลผู้ป่วยแล้ว");
+          Object.assign(row, { user_id: who.id, assigned_nurse: null, status: "active", turn_interval_min: 120, hn: row.hn || newHn(), family_name: who.full_name, family_at: iso() });
+        }
         if (db.patients.some((p) => p.hn === row.hn)) throw new Error("เลข HN นี้มีอยู่แล้ว");
         Object.assign(row, { status: row.status || "active", turn_interval_min: row.turn_interval_min || 120, last_turn_at: null, created_at: iso() });
         row.turn_due_at = iso(Date.now() + row.turn_interval_min * MIN);
       }
       if (table === "messages") Object.assign(row, { sender_id: who.id, sender_name: who.full_name, created_at: iso(), read_at: null });
-      if (table === "wounds") Object.assign(row, { assessed_at: row.assessed_at || iso(), deleted_at: null });
-      if (table === "braden") Object.assign(row, { assessed_at: iso(), total: ["sensory", "moisture", "activity", "mobility", "nutrition", "friction"].reduce((s, k) => s + Number(row[k]), 0) });
-      if (table === "schedules") row.done_at = null;
+      if (table === "wounds") Object.assign(row, { assessed_at: row.assessed_at || iso(), deleted_at: null, created_by: who.id }, stamp(who));
+      if (table === "braden") Object.assign(row, stamp(who), { created_by: who.id, assessed_at: iso(), total: ["sensory", "moisture", "activity", "mobility", "nutrition", "friction"].reduce((s, k) => s + Number(row[k]), 0) });
+      if (table === "schedules") Object.assign(row, stamp(who), { recorder_id: who.id, created_at: iso(), done_at: null, done_by: null, done_role: null });
       if (table === "nursing_records") {
-        Object.assign(row, { nurse_id: who.id, nurse_name: who.full_name, assessed_at: iso() });
+        Object.assign(row, { nurse_id: who.id, nurse_name: who.full_name, recorder_role: who.role, assessed_at: iso() });
         const p = db.patients.find((x) => x.id === row.patient_id);
         const open = db.alerts.filter((a) => a.patient_id === p.id && !a.resolved_at);
         const close = (a) => { a.resolved_at = iso(); a.resolved_by = who.full_name; };
@@ -210,7 +220,8 @@
         if (row.cleaned_wet) { open.filter((a) => a.type === "wet").forEach(close); clear(["wet"]); }
       }
     }
-    const NURSE_ONLY_WRITE = ["patients", "relatives", "settings", "devices", "nursing_records", "wounds", "braden", "schedules"];
+    // family (patient accounts) may add these for their own patient; the rest is nurse only
+    const FAMILY_ADD = ["relatives", "nursing_records", "wounds", "braden", "schedules", "messages"];
     function visible(db, table, r) {
       if (!me(db)) return false;
       if (table === "signup_rules") return isAdmin(db);
@@ -223,6 +234,7 @@
 
     return {
       mode: "demo",
+      async familyWrite() { return true; },
       async user() { return me(load()); },
       async signIn(email) { tx((db) => { const u = db.profiles.find((p) => p.email.toLowerCase() === email.trim().toLowerCase()); if (!u) throw new Error("ไม่พบบัญชีนี้ในโหมดทดลอง"); sess.set(u.id); }); },
       async signUp({ email, full_name, phone }) { tx((db) => { if (db.profiles.some((p) => p.email === email)) throw new Error("อีเมลนี้ถูกใช้แล้ว"); const rule = db.signup_rules[0], match = email.split("@")[1]?.toLowerCase() === rule.nurse_domain; db.profiles.push({ id: uid(), email, full_name, phone, role: match && rule.auto_nurse ? "nurse" : "patient", nurse_request: match && !rule.auto_nurse, created_at: iso() }); }); return "สมัครสำเร็จ (โหมดทดลอง)"; },
@@ -238,26 +250,47 @@
       async count(table) { return (await this.list(table, { limit: 1e9 })).length; },
       async insert(table, row) {
         return tx((db) => {
-          if (table === "messages") { if (!can(db, row.patient_id)) throw new Error("ไม่มีสิทธิ์"); }
-          else if (NURSE_ONLY_WRITE.includes(table)) needNurse(db);
+          if (!me(db)) throw new Error("ไม่มีสิทธิ์");
+          if (FAMILY_ADD.includes(table)) needAccess(db, row.patient_id);
+          else if (table !== "patients") needNurse(db);   // patients is checked in onInsert
           const r = Object.assign({ id: uid() }, row); onInsert(db, table, r); db[table].push(r); return r;
         });
       },
       async update(table, id, patch) {
         return tx((db) => {
-          needNurse(db);
           if (table === "profiles" || table === "signup_rules") throw new Error("ไม่มีสิทธิ์");
-          const r = db[table].find((x) => x.id === id), old = r.turn_interval_min;
-          Object.assign(r, patch);
-          if (table === "patients" && r.turn_interval_min !== old) r.turn_due_at = iso((r.last_turn_at ? Date.parse(r.last_turn_at) : Date.now()) + r.turn_interval_min * MIN);
+          const r = db[table].find((x) => x.id === id), who = me(db), nurse = isNurse(db);
+          if (!who || !r) throw new Error("ไม่มีสิทธิ์");
+          const old = Object.assign({}, r);
+          if (table === "patients" && !nurse) {
+            if (r.user_id !== who.id) throw new Error("ไม่มีสิทธิ์");
+            const keep = {}; ["id", "user_id", "assigned_nurse", "status", "turn_interval_min", "last_turn_at", "turn_due_at", "created_at"].forEach((k) => { keep[k] = r[k]; });
+            Object.assign(r, patch, keep, { hn: patch.hn || old.hn, family_name: who.full_name, family_at: iso() });
+          } else if (table === "wounds" && !nurse) {
+            needAccess(db, r.patient_id); if (r.created_by !== who.id) throw new Error("ซ่อนได้เฉพาะรายการที่คุณบันทึก");
+            r.deleted_at = patch.deleted_at;
+          } else if (table === "schedules") {
+            needAccess(db, r.patient_id); if (nurse) Object.assign(r, patch);
+            if (!old.done_at && patch.done_at) Object.assign(r, { done_at: iso(), done_by: who.full_name, done_role: who.role });
+          } else { needNurse(db); Object.assign(r, patch); }
+          if (table === "patients") {
+            if (db.patients.some((p) => p.id !== r.id && p.hn === r.hn)) throw new Error("เลข HN นี้มีอยู่แล้ว");
+            if (r.turn_interval_min !== old.turn_interval_min) r.turn_due_at = iso((r.last_turn_at ? Date.parse(r.last_turn_at) : Date.now()) + r.turn_interval_min * MIN);
+          }
           return r;
         });
       },
-      async remove(table, id) { tx((db) => { needNurse(db); db[table] = db[table].filter((r) => r.id !== id); }); },
+      async remove(table, id) {
+        tx((db) => {
+          const r = db[table].find((x) => x.id === id);
+          if (table === "relatives" && r) needAccess(db, r.patient_id); else needNurse(db);
+          db[table] = db[table].filter((x) => x.id !== id);
+        });
+      },
       async rpc(name, args) { return tx((db) => rpc[name](db, args || {})); },
       async upload(patientId, blob) {
         const url = await new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(blob); });
-        return tx((db) => { needNurse(db); const path = patientId + "/" + uid(); db.photos[path] = url; return path; });
+        return tx((db) => { needAccess(db, patientId); const path = patientId + "/" + uid(); db.photos[path] = url; return path; });
       },
       async photoUrl(path) { return load().photos[path]; },
       reset() { mem = null; try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } sess.set(null); }

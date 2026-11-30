@@ -1,5 +1,6 @@
 /* Pages. Each page: async (root, ctx) => optional refresh function (called every few seconds). */
 const RESULT = { turned: "ตรวจแล้ว ปรับท่านอนเรียบร้อย", no_turn_needed: "ตรวจแล้ว ไม่จำเป็นต้องปรับท่า", escalated: "ส่งต่อพยาบาลหัวหน้าเวร" };
+const resultText = (r) => (r.result === "escalated" && r.recorder_role === "patient" ? "ขอให้พยาบาลช่วยดู" : RESULT[r.result]);
 const SENSORS = [["back", "หลัง", "#2f6fd0"], ["sacrum", "ก้นกบ", "#d9484a"], ["knee", "เข่า", "#12936f"], ["heel", "ส้นเท้า", "#b9770e"], ["ankle", "ตาตุ่ม", "#c2408a"], ["moisture", "ความชื้น (ปัสสาวะ/อุจจาระ)", "#7a52c7"]];
 
 async function sensorSnapshot(pid, devices, s) {
@@ -21,14 +22,74 @@ const turnText = (p) => { const d = Date.parse(p.turn_due_at) - Date.now(); retu
 const alertList = (alerts, patients, ctx) => table(["เวลา", "ผู้ป่วย", "การแจ้งเตือน", "สถานะ"], alerts.map((a) => {
   const p = patients.find((x) => x.id === a.patient_id);
   return [fmt(a.created_at), p ? p.full_name : "-", a.message,
-    a.resolved_at ? badge("ดูแลแล้ว: " + (a.resolved_by || ""), "ok") : h("div", { class: "row" }, a.escalated ? badge("ส่งต่อหัวหน้าเวรแล้ว", "warn") : badge("รอการดูแล", "bad"),
-      ctx.nurse ? h("button", { class: "btn small primary", onclick: () => ctx.go("records", a.patient_id) }, "บันทึกการดูแล") : null)];
+    a.resolved_at ? badge("ดูแลแล้ว: " + (a.resolved_by || ""), "ok") : h("div", { class: "row" }, a.escalated ? badge(ctx.nurse ? "ส่งต่อหัวหน้าเวรแล้ว" : "รอพยาบาลดู", "warn") : badge("รอการดูแล", "bad"),
+      ctx.canEdit ? h("button", { class: "btn small primary", onclick: () => ctx.go("records", a.patient_id) }, "บันทึกการดูแล") : null)];
 }), "ไม่มีการแจ้งเตือน");
+
+// who made an entry; family entries are marked so nurses can spot them
+const who = (name, role) => (name ? h("div", { class: "row" }, name, role === "patient" ? badge("ญาติ/ผู้ป่วย", "warn") : null) : "-");
+const hnError = (ctx) => (e) => { throw /patients_hn_key|HN นี้/.test(e.message) ? new Error("เลข HN นี้มีอยู่แล้ว" + (ctx.nurse ? "" : " ถ้าเป็นผู้ป่วยคนเดียวกัน ให้แจ้งพยาบาลผูกบัญชีแทน")) : e; };
+
+function patientFields(nurses) {   // nurses = list for staff, null for the family form
+  const staff = !!nurses;
+  return [{ n: "hn", label: staff ? "รหัสประจำตัวผู้ป่วย (HN)" : "HN (ถ้าไม่ทราบ เว้นว่างได้)", required: staff }, { n: "full_name", label: "ชื่อ-นามสกุลผู้ป่วย", required: true }, { n: "birth_date", label: "วันเกิด", type: "date" },
+    { n: "gender", label: "เพศ", type: "select", options: [["", "ไม่ระบุ"], ["ชาย", "ชาย"], ["หญิง", "หญิง"]] }, { n: "ward", label: "หอผู้ป่วย" }, { n: "room", label: "ห้อง" }, { n: "bed", label: "เตียง" },
+    { n: "admitted_on", label: "วันที่เข้ารับการรักษา", type: "date" }, { n: "wound_site", label: "ตำแหน่งแผลกดทับ" },
+    { n: "wound_stage", label: "ระดับความรุนแรง", type: "select", options: [["", "ไม่มี / ไม่ระบุ"], ...STAGES.map((x) => [x, x])] },
+    ...(staff ? [{ n: "assigned_nurse", label: "พยาบาลผู้ดูแล", type: "select", options: [["", "ยังไม่มอบหมาย"], ...nurses] },
+      { n: "turn_interval_min", label: "รอบพลิกตัว (นาที) ใช้ 1 เมื่อทดสอบ", type: "number", min: 1, max: 720, required: true, def: 120 },
+      { n: "status", label: "สถานะ", type: "select", def: "active", options: [["active", "กำลังดูแล"], ["inactive", "ระงับ"]] }] : []),
+    { n: "diagnosis", label: "การวินิจฉัย / โรคประจำตัว", type: "textarea", wide: true }];
+}
+
+async function relativesCard(p, ctx, onLinked) {
+  const box = h("div"); const TYPE = { primary: "ผู้ดูแลหลัก", secondary: "ผู้ดูแลรอง", none: "ญาติ" };
+  const reload = async () => set(box, table(["ชื่อ", "ความสัมพันธ์", "โทรศัพท์", "บทบาท", ""], (await DB.list("relatives", { eq: { patient_id: p.id } })).map((r) => [r.full_name, r.relationship || "-", r.phone || "-", TYPE[r.caregiver_type],
+    h("button", { class: "btn small danger", onclick: () => confirm("ลบข้อมูลนี้?") && run(async () => { await DB.remove("relatives", r.id); await reload(); }) }, "ลบ")])));
+  await reload();
+  return card("ญาติและผู้ดูแล", box,
+    form([{ n: "full_name", label: "ชื่อ-นามสกุล", required: true }, { n: "relationship", label: "ความสัมพันธ์กับผู้ป่วย" }, { n: "phone", label: "เบอร์โทรศัพท์", type: "tel" }, { n: "caregiver_type", label: "บทบาท", type: "select", def: "primary", options: Object.entries(TYPE) }], "เพิ่มญาติ/ผู้ดูแล",
+      async (d, f) => { await DB.insert("relatives", { ...d, patient_id: p.id }); f.reset(); await reload(); }),
+    ctx.nurse ? [h("h4", {}, "ผูกบัญชีเข้าสู่ระบบของผู้ป่วย" + (p.user_id ? " (ผูกแล้ว)" : "")),
+      form([{ n: "email", label: "อีเมลที่ผู้ป่วยใช้สมัคร", type: "email", required: true }], "ผูกบัญชี", async (d) => { await DB.rpc("link_patient_account", { p_patient: p.id, p_email: d.email }); toast("ผูกบัญชีแล้ว"); await onLinked(); })] : null);
+}
+
+// family view of the patients page: one record, their own
+async function myPatient(root, ctx) {
+  const p = ctx.patient;
+  const f = form(patientFields(null), p ? "บันทึกการแก้ไข" : "บันทึกข้อมูลผู้ป่วย", async (d) => {
+    await (p ? DB.update("patients", p.id, d) : DB.insert("patients", d)).catch(hnError(ctx));
+    toast("บันทึกข้อมูลผู้ป่วยแล้ว"); await ctx.reloadPatients(); ctx.go("patients");
+  }, p || {});
+  set(root, card(p ? "ข้อมูลผู้ป่วย: " + p.full_name : "กรอกข้อมูลผู้ป่วย",
+    h("p", { class: "note" }, p ? "รอบพลิกตัวและพยาบาลผู้ดูแล ตั้งโดยพยาบาล" : "ถ้าพยาบาลลงทะเบียนผู้ป่วยไว้แล้ว ไม่ต้องกรอกใหม่ ให้แจ้งพยาบาลผูกอีเมลของคุณ"), f),
+    p ? await relativesCard(p, ctx) : null);
+}
+
+// what family accounts recorded lately, newest first, for nurses to follow up
+async function familyFeed(ctx) {
+  const mine = (t, order) => DB.list(t, { eq: { recorder_role: "patient" }, order, limit: 15 });
+  const [records, wounds, braden, added, done, patients] = await Promise.all([mine("nursing_records", "assessed_at"), mine("wounds", "assessed_at"), mine("braden", "assessed_at"), mine("schedules", "created_at"),
+    DB.list("schedules", { eq: { done_role: "patient" }, order: "done_at", limit: 15 }), DB.list("patients")]);
+  const item = (at, pid, name, text, page, urgent) => ({ at, pid, name, text, page, urgent });
+  const items = [
+    ...records.map((r) => item(r.assessed_at, r.patient_id, r.nurse_name, "บันทึกการดูแล: " + resultText(r) + (r.note ? " · " + r.note : ""), "records", r.result === "escalated")),
+    ...wounds.filter((r) => !r.deleted_at).map((r) => item(r.assessed_at, r.patient_id, r.recorder_name, `ประเมินแผล: ${r.location} · ${r.stage}`, "wounds")),
+    ...braden.map((r) => item(r.assessed_at, r.patient_id, r.recorder_name, `Braden Scale: ${r.total} คะแนน`, "braden")),
+    ...added.map((r) => item(r.created_at, r.patient_id, r.recorder_name, "เพิ่มตารางการดูแล: " + r.task, "schedules")),
+    ...done.map((r) => item(r.done_at, r.patient_id, r.done_by, "ทำตามตารางแล้ว: " + r.task, "schedules")),
+    ...patients.filter((p) => p.family_at).map((p) => item(p.family_at, p.id, p.family_name, "กรอก/แก้ไขข้อมูลผู้ป่วย", "patients"))
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 15);
+  return table(["เวลา", "ผู้ป่วย", "ผู้บันทึก", "รายการ", ""], items.map((i) => [fmt(i.at), patients.find((p) => p.id === i.pid)?.full_name || "-", i.name || "-",
+    h("div", { class: "row" }, i.urgent ? badge("ขอให้พยาบาลดู", "bad") : null, i.text),
+    h("button", { class: "btn small", onclick: () => ctx.go(i.page, i.pid) }, "ดู")]), "ยังไม่มีบันทึกจากญาติ");
+}
 
 const PAGES = {
   async overview(root, ctx) {
     const stats = h("div", { class: "stats" }), cards = h("div", { class: "cards" }), alerts = h("div");
-    set(root, stats, cards, card("การแจ้งเตือนที่ยังไม่ได้ดูแล", alerts));
+    const family = h("div"); let ticks = 0;
+    set(root, stats, cards, card("การแจ้งเตือนที่ยังไม่ได้ดูแล", alerts), ctx.familyOn ? card("บันทึกล่าสุดจากญาติ / ผู้ป่วย", family) : null);
     const logins = await DB.count("access_log");
     const refresh = async () => {
       const [patients, devices, [s], open] = await Promise.all([DB.list("patients", { eq: { status: "active" }, order: "room", asc: true }), DB.list("devices"), DB.list("settings"), DB.list("alerts", { isNull: ["resolved_at"], order: "created_at" })]);
@@ -43,6 +104,7 @@ const PAGES = {
       }));
       set(cards, list.length ? list : empty("ยังไม่มีผู้ป่วย เพิ่มได้ที่เมนูข้อมูลผู้ป่วย"));
       set(alerts, alertList(open, patients, ctx));
+      if (ctx.familyOn && ticks++ % 5 === 0) set(family, await familyFeed(ctx));
     };
     await refresh(); return refresh;
   },
@@ -77,6 +139,7 @@ const PAGES = {
   },
 
   async patients(root, ctx) {
+    if (!ctx.nurse) return myPatient(root, ctx);
     const list = h("div"), editor = h("div"); const search = h("input", { type: "search", placeholder: "ค้นหาชื่อ HN หรือห้อง" });
     let all = [];
     const draw = () => {
@@ -90,30 +153,12 @@ const PAGES = {
     search.addEventListener("input", draw);
     async function edit(p) {
       const nurses = (await DB.list("profiles")).filter((n) => n.role !== "patient").map((n) => [n.id, n.full_name || n.email]);
-      const fields = [{ n: "hn", label: "รหัสประจำตัวผู้ป่วย (HN)", required: true }, { n: "full_name", label: "ชื่อ-นามสกุล", required: true }, { n: "birth_date", label: "วันเกิด", type: "date" },
-        { n: "gender", label: "เพศ", type: "select", options: [["", "ไม่ระบุ"], ["ชาย", "ชาย"], ["หญิง", "หญิง"]] }, { n: "ward", label: "หอผู้ป่วย" }, { n: "room", label: "ห้อง" }, { n: "bed", label: "เตียง" },
-        { n: "admitted_on", label: "วันที่เข้ารับการรักษา", type: "date" }, { n: "wound_site", label: "ตำแหน่งแผลกดทับ" },
-        { n: "wound_stage", label: "ระดับความรุนแรง", type: "select", options: [["", "ไม่มี / ไม่ระบุ"], ...STAGES.map((x) => [x, x])] },
-        { n: "assigned_nurse", label: "พยาบาลผู้ดูแล", type: "select", options: [["", "ยังไม่มอบหมาย"], ...nurses] },
-        { n: "turn_interval_min", label: "รอบพลิกตัว (นาที) ใช้ 1 เมื่อทดสอบ", type: "number", min: 1, max: 720, required: true, def: 120 },
-        { n: "status", label: "สถานะ", type: "select", def: "active", options: [["active", "กำลังดูแล"], ["inactive", "ระงับ"]] }, { n: "diagnosis", label: "การวินิจฉัย", type: "textarea", wide: true }];
-      const f = form(fields, p ? "บันทึกการแก้ไข" : "เพิ่มผู้ป่วย", async (d) => {
-        if (p) await DB.update("patients", p.id, d); else await DB.insert("patients", d);
+      const f = form(patientFields(nurses), p ? "บันทึกการแก้ไข" : "เพิ่มผู้ป่วย", async (d) => {
+        await (p ? DB.update("patients", p.id, d) : DB.insert("patients", d)).catch(hnError(ctx));
         toast("บันทึกข้อมูลผู้ป่วยแล้ว"); set(editor); await ctx.reloadPatients(); await load();
       }, p || {});
-      set(editor, card(p ? "แก้ไข " + p.full_name : "เพิ่มผู้ป่วยใหม่", f, h("button", { class: "btn", onclick: () => set(editor) }, "ปิด")), p ? await relatives(p) : null);
+      set(editor, card(p ? "แก้ไข " + p.full_name : "เพิ่มผู้ป่วยใหม่", f, h("button", { class: "btn", onclick: () => set(editor) }, "ปิด")), p ? await relativesCard(p, ctx, load) : null);
       editor.scrollIntoView({ behavior: "smooth" });
-    }
-    async function relatives(p) {
-      const box = h("div"); const TYPE = { primary: "ผู้ดูแลหลัก", secondary: "ผู้ดูแลรอง", none: "ญาติ" };
-      const reload = async () => set(box, table(["ชื่อ", "ความสัมพันธ์", "โทรศัพท์", "บทบาท", ""], (await DB.list("relatives", { eq: { patient_id: p.id } })).map((r) => [r.full_name, r.relationship || "-", r.phone || "-", TYPE[r.caregiver_type],
-        h("button", { class: "btn small danger", onclick: () => confirm("ลบข้อมูลนี้?") && run(async () => { await DB.remove("relatives", r.id); await reload(); }) }, "ลบ")])));
-      await reload();
-      return card("ญาติและผู้ดูแล", box,
-        form([{ n: "full_name", label: "ชื่อ-นามสกุล", required: true }, { n: "relationship", label: "ความสัมพันธ์กับผู้ป่วย" }, { n: "phone", label: "เบอร์โทรศัพท์", type: "tel" }, { n: "caregiver_type", label: "บทบาท", type: "select", def: "primary", options: Object.entries(TYPE) }], "เพิ่มญาติ/ผู้ดูแล",
-          async (d, f) => { await DB.insert("relatives", { ...d, patient_id: p.id }); f.reset(); await reload(); }),
-        h("h4", {}, "ผูกบัญชีเข้าสู่ระบบของผู้ป่วย" + (p.user_id ? " (ผูกแล้ว)" : "")),
-        form([{ n: "email", label: "อีเมลที่ผู้ป่วยใช้สมัคร", type: "email", required: true }], "ผูกบัญชี", async (d) => { await DB.rpc("link_patient_account", { p_patient: p.id, p_email: d.email }); toast("ผูกบัญชีแล้ว"); await load(); }));
     }
     set(root, card("ทะเบียนผู้ป่วย", h("div", { class: "row between" }, search, h("button", { class: "btn primary", onclick: () => run(() => edit(null)) }, "+ เพิ่มผู้ป่วย")), list), editor);
     await load();
@@ -121,12 +166,12 @@ const PAGES = {
 
   async records(root, ctx) {
     const p = ctx.patient, history = h("div");
-    const load = async () => set(history, table(["วันและเวลา", "ผู้ให้การดูแล", "ผลการประเมิน", "การดูแล", "บันทึก", "ภาพ"], (await DB.list("nursing_records", { eq: { patient_id: p.id }, order: "assessed_at" })).map((r) => [
-      fmt(r.assessed_at), r.nurse_name || "-", RESULT[r.result] + (r.position ? ` (${r.position})` : ""),
+    const load = async () => set(history, table(["วันและเวลา", "ผู้บันทึก", "ผลการประเมิน", "การดูแล", "บันทึก", "ภาพ"], (await DB.list("nursing_records", { eq: { patient_id: p.id }, order: "assessed_at" })).map((r) => [
+      fmt(r.assessed_at), who(r.nurse_name, r.recorder_role), resultText(r) + (r.position ? ` (${r.position})` : ""),
       [r.cleaned_wet && "ทำความสะอาด/เปลี่ยนผ้าอ้อม", r.dressing && "ทำแผล/เปลี่ยนวัสดุปิดแผล", r.skin_care && "ดูแลผิวหนัง", r.relief_device && "ใช้อุปกรณ์ลดแรงกด"].filter(Boolean).join(", ") || "-",
       r.note || "-", photoBtn(r.photo_path) || "-"]), "ยังไม่มีประวัติการดูแล"));
-    const f = ctx.nurse ? card("บันทึกการดูแล: " + p.full_name, form([
-      { n: "result", label: "ผลการตรวจประเมิน", type: "select", required: true, wide: true, options: [["", "เลือกผล"], ...Object.entries(RESULT)] },
+    const f = ctx.canEdit ? card("บันทึกการดูแล: " + p.full_name, ctx.nurse ? null : h("p", { class: "note" }, "พยาบาลจะเห็นบันทึกเมื่อเปิดเว็บ หากเร่งด่วนให้โทรหาเจ้าหน้าที่โดยตรง"), form([
+      { n: "result", label: "ผลการตรวจประเมิน", type: "select", required: true, wide: true, options: [["", "เลือกผล"], ...Object.entries(RESULT).map(([v, l]) => [v, v === "escalated" && !ctx.nurse ? "ขอให้พยาบาลช่วยดู" : l])] },
       { n: "position", label: "ท่านอนหลังปรับ", type: "select", options: [["", "ไม่ระบุ"], ...["ตะแคงซ้าย", "ตะแคงขวา", "นอนหงาย", "กึ่งนั่ง"].map((x) => [x, x])] },
       { n: "cleaned_wet", label: "ทำความสะอาด / เปลี่ยนผ้าอ้อม (ปิดการเตือนความชื้น)", type: "checkbox" }, { n: "dressing", label: "ทำแผล / เปลี่ยนวัสดุปิดแผล", type: "checkbox" },
       { n: "skin_care", label: "ดูแลผิวหนัง", type: "checkbox" }, { n: "relief_device", label: "ใช้อุปกรณ์ลดแรงกดทับ", type: "checkbox" },
@@ -145,13 +190,13 @@ const PAGES = {
       const rows = await DB.list("wounds", { eq: { patient_id: p.id }, isNull: ["deleted_at"], order: "assessed_at" });
       const sites = [...new Set(rows.map((r) => r.location))];
       set(chart, sites.length ? sites.map((site) => h("div", {}, h("h4", {}, site + " (ซม.)"), lineChart([["length_cm", "ยาว", "#2f6fd0"], ["width_cm", "กว้าง", "#12936f"], ["depth_cm", "ลึก", "#b9770e"]].map(([k, name, color]) => ({ name, color, points: rows.filter((r) => r.location === site && r[k] !== null).map((r) => [Date.parse(r.assessed_at), Number(r[k])]).reverse() }))))) : empty("ยังไม่มีข้อมูลสำหรับกราฟ"));
-      set(history, table(["วันที่", "ตำแหน่ง / ระดับ", "ยาว×กว้าง×ลึก", "สี / สารคัดหลั่ง / กลิ่น", "ปวด", "ผิวรอบแผล / บันทึก", "ภาพ", ""], rows.map((r) => [
-        fmt(r.assessed_at), `${r.location} · ${r.stage}`, `${r.length_cm ?? "-"} × ${r.width_cm ?? "-"} × ${r.depth_cm ?? "-"}`, [r.color, r.exudate, r.odor].map((x) => x || "-").join(" / "), r.pain ?? "-",
+      set(history, table(["วันที่", "ผู้บันทึก", "ตำแหน่ง / ระดับ", "ยาว×กว้าง×ลึก", "สี / สารคัดหลั่ง / กลิ่น", "ปวด", "ผิวรอบแผล / บันทึก", "ภาพ", ""], rows.map((r) => [
+        fmt(r.assessed_at), who(r.recorder_name, r.recorder_role), `${r.location} · ${r.stage}`, `${r.length_cm ?? "-"} × ${r.width_cm ?? "-"} × ${r.depth_cm ?? "-"}`, [r.color, r.exudate, r.odor].map((x) => x || "-").join(" / "), r.pain ?? "-",
         [r.skin_around, r.note, r.treatment].filter(Boolean).join(" · ") || "-", h("div", { class: "row" }, photoBtn(r.photo_close, "ใกล้"), photoBtn(r.photo_overview, "ไกล")),
-        ctx.nurse ? h("button", { class: "btn small danger", onclick: () => confirm("ซ่อนรายการนี้ออกจากประวัติ?") && run(async () => { await DB.update("wounds", r.id, { deleted_at: new Date().toISOString() }); await load(); }) }, "ลบ") : null])));
+        ctx.nurse || (ctx.canEdit && r.created_by === ctx.user.id) ? h("button", { class: "btn small danger", onclick: () => confirm("ซ่อนรายการนี้ออกจากประวัติ?") && run(async () => { await DB.update("wounds", r.id, { deleted_at: new Date().toISOString() }); await load(); }) }, "ลบ") : null])));
     };
     const sel = (list) => [["", "ไม่ระบุ"], ...list.map((x) => [x, x])];
-    const f = ctx.nurse ? card("บันทึกผลประเมินแผล: " + p.full_name, form([
+    const f = ctx.canEdit ? card("บันทึกผลประเมินแผล: " + p.full_name, form([
       { n: "location", label: "ตำแหน่งแผล", type: "select", required: true, options: [["", "เลือกตำแหน่ง"], ...["ก้นกบ", "หลัง", "หลังเข่า", "ส้นเท้าซ้าย", "ส้นเท้าขวา", "ตาตุ่มซ้าย", "ตาตุ่มขวา", "สะโพกซ้าย", "สะโพกขวา", "ข้อศอก", "ท้ายทอย", "อื่น ๆ"].map((x) => [x, x])] },
       { n: "stage", label: "ระดับแผล", type: "select", required: true, options: [["", "เลือกระดับ"], ...STAGES.map((x) => [x, x])] },
       { n: "length_cm", label: "ความยาว (ซม.)", type: "number", min: 0, max: 100, step: 0.1 }, { n: "width_cm", label: "ความกว้าง (ซม.)", type: "number", min: 0, max: 100, step: 0.1 }, { n: "depth_cm", label: "ความลึก (ซม.)", type: "number", min: 0, max: 100, step: 0.1 },
@@ -173,10 +218,10 @@ const PAGES = {
     const risk = (t) => (t <= 9 ? ["เสี่ยงสูงมาก", "bad"] : t <= 12 ? ["เสี่ยงสูง", "bad"] : t <= 14 ? ["เสี่ยงปานกลาง", "warn"] : t <= 18 ? ["เสี่ยงเล็กน้อย", "warn"] : ["ไม่พบความเสี่ยง", "ok"]);
     const load = async () => {
       const rows = await DB.list("braden", { eq: { patient_id: p.id }, order: "assessed_at" });
-      set(history, table(["วันที่", "รับความรู้สึก", "ความชื้น", "กิจกรรม", "เคลื่อนไหว", "โภชนาการ", "เสียดสี", "รวม", "ระดับ"], rows.map((r) => [fmt(r.assessed_at), r.sensory, r.moisture, r.activity, r.mobility, r.nutrition, r.friction, r.total, badge(...risk(r.total))])));
+      set(history, table(["วันที่", "ผู้บันทึก", "รับความรู้สึก", "ความชื้น", "กิจกรรม", "เคลื่อนไหว", "โภชนาการ", "เสียดสี", "รวม", "ระดับ"], rows.map((r) => [fmt(r.assessed_at), who(r.recorder_name, r.recorder_role), r.sensory, r.moisture, r.activity, r.mobility, r.nutrition, r.friction, r.total, badge(...risk(r.total))])));
     };
     const q = (n, label, opts) => ({ n, label, type: "select", num: true, required: true, wide: true, options: [["", "เลือก"], ...opts.map((o, i) => [i + 1, `${i + 1} - ${o}`])] });
-    const f = ctx.nurse ? card("ประเมิน Braden Scale: " + p.full_name, form([
+    const f = ctx.canEdit ? card("ประเมิน Braden Scale: " + p.full_name, form([
       q("sensory", "การรับความรู้สึก", ["จำกัดทั้งหมด", "จำกัดมาก", "จำกัดเล็กน้อย", "ไม่บกพร่อง"]), q("moisture", "ความเปียกชื้นของผิวหนัง", ["เปียกชื้นตลอดเวลา", "เปียกชื้นบ่อยมาก", "เปียกชื้นเป็นครั้งคราว", "ไม่ค่อยเปียกชื้น"]),
       q("activity", "การทำกิจกรรม", ["อยู่บนเตียงตลอด", "นั่งเก้าอี้ได้", "เดินได้เป็นครั้งคราว", "เดินได้บ่อย"]), q("mobility", "การเคลื่อนไหว", ["เคลื่อนไหวไม่ได้", "จำกัดมาก", "จำกัดเล็กน้อย", "ไม่จำกัด"]),
       q("nutrition", "โภชนาการ", ["แย่มาก", "อาจไม่เพียงพอ", "เพียงพอ", "ดีมาก"]), q("friction", "แรงเสียดทานและแรงเฉือน", ["เป็นปัญหา", "อาจเป็นปัญหา", "ไม่เป็นปัญหา"])], "บันทึกคะแนน",
@@ -186,9 +231,9 @@ const PAGES = {
 
   async schedules(root, ctx) {
     const p = ctx.patient, list = h("div");
-    const load = async () => set(list, table(["กำหนดเวลา", "งาน", "รายละเอียด", "สถานะ"], (await DB.list("schedules", { eq: { patient_id: p.id }, order: "due_at", asc: true })).map((s) => [fmt(s.due_at), s.task, s.detail || "-",
-      s.done_at ? badge("เสร็จ " + fmt(s.done_at), "ok") : ctx.nurse ? h("button", { class: "btn small primary", onclick: () => run(async () => { await DB.update("schedules", s.id, { done_at: new Date().toISOString() }); await load(); }) }, "ทำแล้ว") : badge("รอดำเนินการ", "warn")]), "ยังไม่มีตารางการดูแล"));
-    const f = ctx.nurse ? card("เพิ่มตารางการดูแล: " + p.full_name, form([{ n: "task", label: "ประเภทงาน", type: "select", options: ["พลิกตะแคงตัว", "ทำแผล", "ดูแลผิวหนัง", "ประเมินแผล", "อื่น ๆ"].map((x) => [x, x]) }, { n: "due_at", label: "กำหนดเวลา", type: "datetime-local", required: true }, { n: "detail", label: "รายละเอียด", wide: true }], "เพิ่ม",
+    const load = async () => set(list, table(["กำหนดเวลา", "งาน", "รายละเอียด", "ผู้บันทึก", "สถานะ"], (await DB.list("schedules", { eq: { patient_id: p.id }, order: "due_at", asc: true })).map((s) => [fmt(s.due_at), s.task, s.detail || "-", who(s.recorder_name, s.recorder_role),
+      s.done_at ? badge("เสร็จ " + fmt(s.done_at) + (s.done_by ? " โดย " + s.done_by : ""), "ok") : ctx.canEdit ? h("button", { class: "btn small primary", onclick: () => run(async () => { await DB.update("schedules", s.id, { done_at: new Date().toISOString() }); await load(); }) }, "ทำแล้ว") : badge("รอดำเนินการ", "warn")]), "ยังไม่มีตารางการดูแล"));
+    const f = ctx.canEdit ? card("เพิ่มตารางการดูแล: " + p.full_name, form([{ n: "task", label: "ประเภทงาน", type: "select", options: ["พลิกตะแคงตัว", "ทำแผล", "ดูแลผิวหนัง", "ประเมินแผล", "อื่น ๆ"].map((x) => [x, x]) }, { n: "due_at", label: "กำหนดเวลา", type: "datetime-local", required: true }, { n: "detail", label: "รายละเอียด", wide: true }], "เพิ่ม",
       async (d, el) => { await DB.insert("schedules", { ...d, due_at: new Date(d.due_at).toISOString(), patient_id: p.id }); el.reset(); await load(); })) : null;
     set(root, f, card("ตารางการดูแล", list)); await load();
   },
