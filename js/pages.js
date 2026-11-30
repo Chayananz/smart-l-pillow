@@ -75,7 +75,7 @@ async function familyFeed(ctx) {
   const items = [
     ...records.map((r) => item(r.assessed_at, r.patient_id, r.nurse_name, "บันทึกการดูแล: " + resultText(r) + (r.note ? " · " + r.note : ""), "records", r.result === "escalated")),
     ...wounds.filter((r) => !r.deleted_at).map((r) => item(r.assessed_at, r.patient_id, r.recorder_name, `ประเมินแผล: ${r.location} · ${r.stage}`, "wounds")),
-    ...braden.map((r) => item(r.assessed_at, r.patient_id, r.recorder_name, `Braden Scale: ${r.total} คะแนน`, "braden")),
+    ...braden.map((r) => item(r.assessed_at, r.patient_id, r.recorder_name, `ประเมินความเสี่ยงแผลกดทับ: ${r.total} คะแนน`, "braden")),
     ...added.map((r) => item(r.created_at, r.patient_id, r.recorder_name, "เพิ่มตารางการดูแล: " + r.task, "schedules")),
     ...done.map((r) => item(r.done_at, r.patient_id, r.done_by, "ทำตามตารางแล้ว: " + r.task, "schedules")),
     ...patients.filter((p) => p.family_at).map((p) => item(p.family_at, p.id, p.family_name, "กรอก/แก้ไขข้อมูลผู้ป่วย", "patients"))
@@ -221,7 +221,7 @@ const PAGES = {
       set(history, table(["วันที่", "ผู้บันทึก", "รับความรู้สึก", "ความชื้น", "กิจกรรม", "เคลื่อนไหว", "โภชนาการ", "เสียดสี", "รวม", "ระดับ"], rows.map((r) => [fmt(r.assessed_at), who(r.recorder_name, r.recorder_role), r.sensory, r.moisture, r.activity, r.mobility, r.nutrition, r.friction, r.total, badge(...risk(r.total))])));
     };
     const q = (n, label, opts) => ({ n, label, type: "select", num: true, required: true, wide: true, options: [["", "เลือก"], ...opts.map((o, i) => [i + 1, `${i + 1} - ${o}`])] });
-    const f = ctx.canEdit ? card("ประเมิน Braden Scale: " + p.full_name, form([
+    const f = ctx.canEdit ? card("แบบประเมินความเสี่ยงแผลกดทับ: " + p.full_name, form([
       q("sensory", "การรับความรู้สึก", ["จำกัดทั้งหมด", "จำกัดมาก", "จำกัดเล็กน้อย", "ไม่บกพร่อง"]), q("moisture", "ความเปียกชื้นของผิวหนัง", ["เปียกชื้นตลอดเวลา", "เปียกชื้นบ่อยมาก", "เปียกชื้นเป็นครั้งคราว", "ไม่ค่อยเปียกชื้น"]),
       q("activity", "การทำกิจกรรม", ["อยู่บนเตียงตลอด", "นั่งเก้าอี้ได้", "เดินได้เป็นครั้งคราว", "เดินได้บ่อย"]), q("mobility", "การเคลื่อนไหว", ["เคลื่อนไหวไม่ได้", "จำกัดมาก", "จำกัดเล็กน้อย", "ไม่จำกัด"]),
       q("nutrition", "โภชนาการ", ["แย่มาก", "อาจไม่เพียงพอ", "เพียงพอ", "ดีมาก"]), q("friction", "แรงเสียดทานและแรงเฉือน", ["เป็นปัญหา", "อาจเป็นปัญหา", "ไม่เป็นปัญหา"])], "บันทึกคะแนน",

@@ -41,6 +41,15 @@ pre{background:#10253b;color:#e4f0fa;padding:12px;border-radius:10px;overflow:au
 .info{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px 12px;margin:0 0 16px}.info dt{color:var(--muted);font-weight:600}.info dd{margin:0;overflow-wrap:anywhere}
 .banner{margin:12px 22px 0;background:#fcefd5;color:#7a4b05;border-radius:10px;padding:10px 14px}
 .burger,.userbtn,.usermenu,.backdrop,.brand .close{display:none}
+header h2{margin-right:auto}
+.chatbtn{display:flex;position:relative;width:40px;height:40px;flex:none;justify-content:center;align-items:center;padding:0;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer}
+.chatbtn i{display:block;position:relative;width:22px;height:16px;border:2px solid var(--ink);border-radius:6px;margin-top:-3px}.chatbtn i::after{content:"";position:absolute;left:3px;top:100%;border-style:solid;border-width:6px 6px 0 0;border-color:var(--ink) transparent transparent}
+.chatbtn .count:not(:empty){position:absolute;top:-6px;right:-8px;margin:0;padding:0 6px;font-style:normal}
+.chatpanel{display:none}
+.chat-open .chatpanel{display:flex;flex-direction:column;gap:8px;position:fixed;z-index:15;top:calc(64px + env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));width:min(340px,calc(100vw - 20px));max-height:70vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 10px 30px rgba(8,18,30,.22)}
+.chat-open .backdrop{display:block;position:fixed;inset:0;z-index:10}
+.chatitem{display:flex;flex-direction:column;flex:none;gap:2px;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:10px;background:#f2f7fc;padding:10px;cursor:pointer}.chatitem .preview{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.chatitem small{color:var(--muted)}
+.chatpop{position:fixed;z-index:17;top:calc(64px + env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));width:min(340px,calc(100vw - 20px));display:flex;gap:4px;align-items:flex-start;background:#fff;border:2px solid var(--primary);border-radius:14px;padding:8px;box-shadow:0 10px 30px rgba(8,18,30,.22)}.chatpop .chatitem{flex:1;border:0}.chatpop .x{border:0;background:none;cursor:pointer;width:36px;height:36px;flex:none}
 /* phones and tablets held upright: menu button top left, user button top right */
 @media(max-width:900px){
 body.locked{overflow:hidden}
@@ -54,13 +63,13 @@ nav button{min-height:46px;flex:none;align-items:center;font-size:15px}
 .backdrop{position:fixed;inset:0;z-index:10;cursor:pointer}
 .menu-open .backdrop,.user-open .backdrop{display:block}
 .menu-open .backdrop{background:rgba(8,18,30,.45)}
-header{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px 10px;padding:calc(8px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left))}
-header h2{grid-area:1/2;font-size:18px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-header .row{grid-area:2/1/3/4;justify-content:center}
+header{position:sticky;top:0;z-index:5;display:grid;grid-template-columns:44px minmax(0,1fr) 44px 44px;gap:8px 10px;padding:calc(8px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left))}
+header h2{grid-area:1/2;margin:0;font-size:18px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header .row{grid-area:2/1/3/5;justify-content:center}
 header .row:not(:has(select)){display:none}
 .who,.mode{display:none}
 .burger,.userbtn{display:flex;position:relative;grid-row:1;width:44px;height:44px;justify-content:center;align-items:center;padding:0;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer}
-.burger{grid-column:1}.userbtn{grid-column:3;border-radius:50%;background:#e8f1fa;overflow:hidden}
+.burger{grid-column:1}.chatbtn{grid-column:3;grid-row:1;width:44px;height:44px}.userbtn{grid-column:4;border-radius:50%;background:#e8f1fa;overflow:hidden}
 .burger i,.burger i::before,.burger i::after{display:block;width:20px;height:2px;border-radius:2px;background:var(--ink)}
 .burger i{position:relative}.burger i::before,.burger i::after{content:"";position:absolute;left:0}.burger i::before{top:-6px}.burger i::after{top:6px}
 .burger .count:not(:empty){position:absolute;top:-6px;right:-8px;margin:0;padding:0 6px}
