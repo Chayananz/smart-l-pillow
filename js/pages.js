@@ -22,7 +22,8 @@ const alertList = (alerts, patients, ctx) => table(["เวลา", "ผู้�
   const p = patients.find((x) => x.id === a.patient_id);
   return [fmt(a.created_at), p ? p.full_name : "-", a.message,
     a.resolved_at ? badge("ดูแลแล้ว: " + (a.resolved_by || ""), "ok") : h("div", { class: "row" }, a.escalated ? badge(ctx.nurse ? "ส่งต่อหัวหน้าเวรแล้ว" : "รอพยาบาลดู", "warn") : badge("รอการดูแล", "bad"),
-      ctx.canEdit ? h("button", { class: "btn small primary", onclick: () => ctx.go("records", a.patient_id) }, "บันทึกการดูแล") : null)];
+      ctx.canEdit ? [h("button", { class: "btn small primary", onclick: () => ctx.turned(a.patient_id) }, "พลิกตัวแล้ว"),
+        h("button", { class: "btn small", onclick: () => ctx.go("records", a.patient_id) }, "บันทึกการดูแล")] : null)];
 }), "ไม่มีการแจ้งเตือน");
 
 // who made an entry; family entries are marked so nurses can spot them

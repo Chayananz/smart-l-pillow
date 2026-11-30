@@ -2,7 +2,7 @@
   const root = document.getElementById("app");
   const MENU = [["overview", "ภาพรวม", 1], ["monitor", "เฝ้าระวังเซ็นเซอร์", 0], ["alerts", "การแจ้งเตือน", 0], ["patients", "ข้อมูลผู้ป่วย", 3], ["records", "บันทึกการดูแล", 0], ["wounds", "แผลกดทับ", 0], ["braden", "Braden Scale", 0], ["schedules", "ตารางการดูแล", 0], ["chat", "แชตทีมดูแล", 0], ["devices", "อุปกรณ์และเกณฑ์", 1], ["users", "จัดการผู้ใช้", 2], ["account", "บัญชีของฉัน", 0]];
   const PER_PATIENT = ["monitor", "records", "wounds", "braden", "schedules", "chat"];
-  let user = null, patients = [], pid = null, page = "overview", refresh = null, timers = [], seen = null, seq = 0, familyOn = false;
+  let user = null, patients = [], pid = null, page = "overview", refresh = null, timers = [], seen = null, seq = 0, familyOn = false, snoozed = new Set();
 
   function authScreen(register) {
     const demo = DB.mode === "demo";
@@ -21,10 +21,10 @@
   const ctx = {
     get user() { return user; }, get nurse() { return user.role === "nurse" || user.role === "admin"; }, get admin() { return user.role === "admin"; }, get familyOn() { return familyOn; },
     // may fill in care data: nurses always, family accounts for their own patient
-    get canEdit() { return this.nurse || (familyOn && user.role === "patient" && !user.nurse_request); }, restart() { return start(); }, get patients() { return patients; }, get patient() { return patients.find((p) => p.id === pid); },
+    get canEdit() { return this.nurse || (familyOn && user.role === "patient" && !user.nurse_request); }, restart() { return start(); }, turned(patientId) { if (confirm(`ยืนยันว่าพลิกตัว ${patients.find((p) => p.id === patientId)?.full_name || "ผู้ป่วย"} แล้ว?`)) run(() => saveTurn(patientId)); }, get patients() { return patients; }, get patient() { return patients.find((p) => p.id === pid); },
     go(next, patientId) { if (patientId) pid = patientId; run(() => show(next)); },
     async reloadPatients() { patients = await DB.list("patients", { order: "hn", asc: true }); if (!patients.some((p) => p.id === pid)) pid = patients[0]?.id || null; },
-    async logout() { timers.forEach(clearInterval); clearInterval(SIM.timer); SIM.timer = null; refresh = null; document.body.classList.remove("locked"); await DB.signOut(); user = null; seen = null; authScreen(false); }
+    async logout() { timers.forEach(clearInterval); clearInterval(SIM.timer); SIM.timer = null; refresh = null; document.body.classList.remove("locked"); await DB.signOut(); user = null; seen = null; snoozed = new Set(); closeAlarm(); authScreen(false); }
   };
 
   async function show(next) {
@@ -72,16 +72,43 @@
   function beep() { try { const a = beep.a || (beep.a = new AudioContext()), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + 0.35); } catch (e) { /* sound not available */ } }
   async function poll() {
     const open = await DB.list("alerts", { isNull: ["resolved_at"], order: "created_at" });
+    if (!user) return;
     document.querySelectorAll(".alert-count").forEach((el) => { el.textContent = open.length || ""; });
     const fresh = seen ? open.filter((a) => !seen.has(a.id)) : [];
     if (fresh.length) { const p = patients.find((x) => x.id === fresh[0].patient_id); toast(`${p ? p.full_name + ": " : ""}${fresh[0].message}`, true); beep(); try { if (window.Notification && Notification.permission === "granted") new Notification("Pressure Care", { body: fresh[0].message }); } catch (e) { /* mobile browsers may not allow this */ } }
     seen = new Set([...(seen || []), ...open.map((a) => a.id)]);
+    alarm(open);
+  }
+
+  // one-tap "turned": saved as a care record, which closes the alerts and restarts the turn timer
+  async function saveTurn(patientId) {
+    await DB.insert("nursing_records", { patient_id: patientId, result: "turned" });
+    closeAlarm(); toast("บันทึกว่าพลิกตัวแล้ว");
+    await poll(); if (refresh) await refresh();
+  }
+  function closeAlarm() { document.querySelector(".alarm")?.remove(); }
+  // pop-up for family accounts while their patient has an alert they have not put off (nurses use the alert lists)
+  function alarm(open) {
+    const first = !ctx.nurse && open.find((a) => !snoozed.has(a.id));
+    if (!first) return closeAlarm();
+    const list = open.filter((a) => a.patient_id === first.patient_id), key = list.map((a) => a.id + a.escalated).join() + ctx.canEdit;
+    if (document.querySelector(".alarm")?.dataset.key === key) return;
+    closeAlarm();
+    const snooze = () => { list.forEach((a) => snoozed.add(a.id)); closeAlarm(); };
+    document.body.append(h("div", { class: "alarm", role: "alertdialog", "aria-modal": "true", "aria-label": "แจ้งเตือนเปลี่ยนท่านอน", "data-key": key },
+      h("div", { class: "card" }, h("h2", {}, "ถึงเวลาเปลี่ยนท่านอน"), h("strong", {}, patients.find((p) => p.id === first.patient_id)?.full_name || ""),
+        h("ul", {}, list.map((a) => h("li", {}, a.message, h("small", {}, " " + fmt(a.created_at))))),
+        list.some((a) => a.escalated) ? h("p", {}, badge("รอพยาบาลดู", "warn")) : null,
+        ctx.canEdit ? [h("p", { class: "note" }, "กดเมื่อพลิกตัวผู้ป่วยแล้ว"),
+          h("button", { class: "btn primary big", type: "button", onclick: (e) => { const b = e.currentTarget; b.disabled = true; run(() => saveTurn(first.patient_id)).then(() => (b.disabled = false)); } }, "พลิกตัวแล้ว")] : h("p", { class: "note" }, "กรุณาแจ้งพยาบาลหรือผู้ดูแล"),
+        h("div", { class: "row between" }, ctx.canEdit ? h("button", { class: "btn", type: "button", onclick: () => { snooze(); ctx.go("records", first.patient_id); } }, "บันทึกรายละเอียด") : h("span"),
+          h("button", { class: "btn", type: "button", onclick: snooze }, "ไว้ก่อน")))));
   }
 
   async function start() {
     user = await DB.user();
     if (!user) return authScreen(false);
-    timers.forEach(clearInterval);
+    timers.forEach(clearInterval); closeAlarm();
     let busy = false;
     timers = [setInterval(async () => { if (busy || !user) return; busy = true; try { await poll(); if (refresh) await refresh(); } catch (e) { console.error(e); } busy = false; }, 3000),
       setInterval(() => { if (user && ctx.canEdit) DB.rpc("tick").catch(console.error); }, 15000),
