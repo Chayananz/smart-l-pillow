@@ -1,7 +1,7 @@
 /* Pages. Each page: async (root, ctx) => optional refresh function (called every few seconds). */
 const RESULT = { turned: "ตรวจแล้ว ปรับท่านอนเรียบร้อย", no_turn_needed: "ตรวจแล้ว ไม่จำเป็นต้องปรับท่า", escalated: "ส่งต่อพยาบาลหัวหน้าเวร" };
 const resultText = (r) => (r.result === "escalated" && r.recorder_role === "patient" ? "ขอให้พยาบาลช่วยดู" : RESULT[r.result]);
-const SENSORS = [["back", "หลัง", "#2f6fd0"], ["sacrum", "ก้นกบ", "#d9484a"], ["knee", "เข่า", "#12936f"], ["heel", "ส้นเท้า", "#b9770e"], ["ankle", "ตาตุ่ม", "#c2408a"], ["moisture", "ความชื้น (ปัสสาวะ/อุจจาระ)", "#7a52c7"]];
+const SENSORS = [["back", "หลัง", "#2f6fd0"], ["sacrum", "ก้นกบ", "#d9484a"], ["knee", "เข่า", "#12936f"], ["heel", "ส้นเท้า", "#b9770e"], ["ankle", "ตาตุ่ม", "#c2408a"]];
 
 async function sensorSnapshot(pid, devices, s) {
   const now = Date.now();
@@ -11,9 +11,8 @@ async function sensorSnapshot(pid, devices, s) {
     if (!d.last_seen || now - Date.parse(d.last_seen) > s.offline_sec * 1000) return { key, label, level: "off", text: "ออฟไลน์", value: null };
     const value = d.latest[key];
     if (value === undefined) return { key, label, level: "off", text: "ไม่มีค่า" };
-    const since = d.state[key === "moisture" ? "wet" : key];
-    const high = value >= (key === "moisture" ? s.moisture_wet : s.pressure_on);
-    if (key === "moisture") return { key, label, value, level: high ? "bad" : "ok", text: high ? "เปียก" + (since ? " " + dur(now - Date.parse(since)) : "") : "แห้ง" };
+    const since = d.state[key];
+    const high = value >= s.pressure_on;
     return { key, label, value, level: high ? "warn" : "ok", text: high ? "มีแรงกด" + (since ? " " + dur(now - Date.parse(since)) : "") : "ไม่มีแรงกด" };
   });
 }
@@ -117,7 +116,7 @@ const PAGES = {
       set(tabs, ranges.map(([v, l]) => h("button", { class: "btn small" + (v === hours ? " primary" : ""), onclick: () => { hours = v; run(drawTrend); } }, l)));
       const [rows, [s]] = await Promise.all([DB.rpc("sensor_trend", { p_patient: p0.id, p_hours: hours }), DB.list("settings")]);
       set(trend, SENSORS.map(([k, label, color]) => h("div", {}, h("h4", {}, label + " (ค่าดิบ)"),
-        lineChart([{ name: label, color, points: rows.filter((r) => r[k] !== null).map((r) => [Date.parse(r.at), Number(r[k])]) }], { max: 4095, from: Date.now() - hours * 3600000, to: Date.now(), threshold: k === "moisture" ? s.moisture_wet : s.pressure_on }))));
+        lineChart([{ name: label, color, points: rows.filter((r) => r[k] !== null).map((r) => [Date.parse(r.at), Number(r[k])]) }], { max: 4095, from: Date.now() - hours * 3600000, to: Date.now(), threshold: s.pressure_on }))));
     };
     set(root, live, DB.mode === "demo" && ctx.nurse ? simulator(p0) : null, card("แนวโน้มค่าเซ็นเซอร์ย้อนหลัง", tabs, trend));
     const refresh = async () => {
@@ -168,12 +167,12 @@ const PAGES = {
     const p = ctx.patient, history = h("div");
     const load = async () => set(history, table(["วันและเวลา", "ผู้บันทึก", "ผลการประเมิน", "การดูแล", "บันทึก", "ภาพ"], (await DB.list("nursing_records", { eq: { patient_id: p.id }, order: "assessed_at" })).map((r) => [
       fmt(r.assessed_at), who(r.nurse_name, r.recorder_role), resultText(r) + (r.position ? ` (${r.position})` : ""),
-      [r.cleaned_wet && "ทำความสะอาด/เปลี่ยนผ้าอ้อม", r.dressing && "ทำแผล/เปลี่ยนวัสดุปิดแผล", r.skin_care && "ดูแลผิวหนัง", r.relief_device && "ใช้อุปกรณ์ลดแรงกด"].filter(Boolean).join(", ") || "-",
+      [r.dressing && "ทำแผล/เปลี่ยนวัสดุปิดแผล", r.skin_care && "ดูแลผิวหนัง", r.relief_device && "ใช้อุปกรณ์ลดแรงกด"].filter(Boolean).join(", ") || "-",
       r.note || "-", photoBtn(r.photo_path) || "-"]), "ยังไม่มีประวัติการดูแล"));
     const f = ctx.canEdit ? card("บันทึกการดูแล: " + p.full_name, ctx.nurse ? null : h("p", { class: "note" }, "พยาบาลจะเห็นบันทึกเมื่อเปิดเว็บ หากเร่งด่วนให้โทรหาเจ้าหน้าที่โดยตรง"), form([
       { n: "result", label: "ผลการตรวจประเมิน", type: "select", required: true, wide: true, options: [["", "เลือกผล"], ...Object.entries(RESULT).map(([v, l]) => [v, v === "escalated" && !ctx.nurse ? "ขอให้พยาบาลช่วยดู" : l])] },
       { n: "position", label: "ท่านอนหลังปรับ", type: "select", options: [["", "ไม่ระบุ"], ...["ตะแคงซ้าย", "ตะแคงขวา", "นอนหงาย", "กึ่งนั่ง"].map((x) => [x, x])] },
-      { n: "cleaned_wet", label: "ทำความสะอาด / เปลี่ยนผ้าอ้อม (ปิดการเตือนความชื้น)", type: "checkbox" }, { n: "dressing", label: "ทำแผล / เปลี่ยนวัสดุปิดแผล", type: "checkbox" },
+      { n: "dressing", label: "ทำแผล / เปลี่ยนวัสดุปิดแผล", type: "checkbox" },
       { n: "skin_care", label: "ดูแลผิวหนัง", type: "checkbox" }, { n: "relief_device", label: "ใช้อุปกรณ์ลดแรงกดทับ", type: "checkbox" },
       { n: "note", label: "บันทึกการติดตามผล", type: "textarea", wide: true }, { n: "photo", label: "ภาพยืนยันการดูแล", type: "file", wide: true }], "บันทึก",
       async (d, el) => {
@@ -258,19 +257,18 @@ const PAGES = {
       const [d, [s]] = await Promise.all([DB.list("devices", { order: "id", asc: true }), DB.list("settings")]);
       set(list, table(["รหัส", "ชนิด", "ผู้ป่วย", "ล่าสุด", "ค่าล่าสุด"], d.map((x) => [x.id, x.kind === "body" ? "หมอนตัว L" : "หมอนเท้า", ctx.patients.find((p) => p.id === x.patient_id)?.full_name || "-",
         h("div", {}, badge(x.last_seen && Date.now() - Date.parse(x.last_seen) <= s.offline_sec * 1000 ? "ออนไลน์" : "ออฟไลน์", x.last_seen && Date.now() - Date.parse(x.last_seen) <= s.offline_sec * 1000 ? "ok" : ""), " ", fmt(x.last_seen)),
-        Object.entries(x.latest || {}).map(([k, v]) => `${k}=${v}`).join(" ") || "-"]), "ยังไม่มีอุปกรณ์"));
+        Object.entries(x.latest || {}).filter(([k]) => k !== "moisture").map(([k, v]) => `${k}=${v}`).join(" ") || "-"]), "ยังไม่มีอุปกรณ์"));
     };
     const [settings] = await DB.list("settings");
     set(root, card("อุปกรณ์", list),
-      card("ลงทะเบียนอุปกรณ์ / ออกกุญแจใหม่", form([{ n: "id", label: "รหัสอุปกรณ์", required: true, ph: "body-01" }, { n: "kind", label: "ชนิด", type: "select", options: [["body", "หมอนตัว L (หลัง ก้นกบ เข่า ความชื้น)"], ["foot", "หมอนเท้า (ส้นเท้า ตาตุ่ม)"]] }, { n: "patient", label: "ใช้กับผู้ป่วย", type: "select", options: ctx.patients.map((p) => [p.id, p.full_name]) }], "สร้างกุญแจ",
+      card("ลงทะเบียนอุปกรณ์ / ออกกุญแจใหม่", form([{ n: "id", label: "รหัสอุปกรณ์", required: true, ph: "body-01" }, { n: "kind", label: "ชนิด", type: "select", options: [["body", "หมอนตัว L (หลัง ก้นกบ เข่า)"], ["foot", "หมอนเท้า (ส้นเท้า ตาตุ่ม)"]] }, { n: "patient", label: "ใช้กับผู้ป่วย", type: "select", options: ctx.patients.map((p) => [p.id, p.full_name]) }], "สร้างกุญแจ",
         async (d) => {
           if (!confirm("หากรหัสนี้มีอยู่แล้ว กุญแจเดิมจะใช้ไม่ได้ ดำเนินการต่อ?")) return;
           const k = await DB.rpc("register_device", { p_id: d.id, p_kind: d.kind, p_patient: d.patient });
           set(key, h("p", {}, "คัดลอกไปใส่ในไฟล์ sketch.ino (แสดงครั้งเดียว)"), h("pre", {}, `#define SUPABASE_URL "${(window.PC_CONFIG.SUPABASE_URL || "https://YOUR-PROJECT.supabase.co")}"\n#define SUPABASE_KEY "${window.PC_CONFIG.SUPABASE_KEY || "sb_publishable_..."}"\n#define DEVICE_ID    "${d.id}"\n#define DEVICE_KEY   "${k}"`));
           await refresh();
         }), key, DB.mode === "demo" ? h("p", { class: "note" }, "โหมดทดลองรับค่าจาก Wokwi ไม่ได้ ต้องตั้งค่า Supabase ก่อน ระหว่างนี้ใช้ตัวจำลองในหน้าเฝ้าระวัง") : null),
-      card("เกณฑ์การแจ้งเตือน", form([{ n: "pressure_on", label: "ค่าที่ถือว่ามีแรงกด (1–4095)", type: "number", min: 1, max: 4095, required: true }, { n: "moisture_wet", label: "ค่าที่ถือว่าเปียก (1–4095)", type: "number", min: 1, max: 4095, required: true },
-        { n: "wet_confirm_sec", label: "เปียกต่อเนื่องกี่วินาทีจึงเตือน", type: "number", min: 0, max: 600, required: true }, { n: "offline_sec", label: "ไม่ส่งข้อมูลกี่วินาทีถือว่าออฟไลน์", type: "number", min: 15, max: 3600, required: true }], "บันทึกเกณฑ์",
+      card("เกณฑ์การแจ้งเตือน", form([{ n: "pressure_on", label: "ค่าที่ถือว่ามีแรงกด (1–4095)", type: "number", min: 1, max: 4095, required: true }, { n: "offline_sec", label: "ไม่ส่งข้อมูลกี่วินาทีถือว่าออฟไลน์", type: "number", min: 15, max: 3600, required: true }], "บันทึกเกณฑ์",
         async (d) => { await DB.update("settings", 1, d); toast("บันทึกเกณฑ์แล้ว"); }, settings)));
     await refresh(); return refresh;
   },
@@ -336,7 +334,7 @@ const PAGES = {
 const STAGES = ["Stage 1", "Stage 2", "Stage 3", "Stage 4", "Unstageable", "Deep Tissue Injury"];
 
 /* demo only: sliders that send values exactly like the ESP32 boards do */
-const SIM = { back: 0, sacrum: 0, knee: 0, heel: 0, ankle: 0, moisture: 300, timer: null, pid: null };
+const SIM = { back: 0, sacrum: 0, knee: 0, heel: 0, ankle: 0, timer: null, pid: null };
 function simulator(p) {
   const out = {};
   const send = async () => {
@@ -344,7 +342,7 @@ function simulator(p) {
     if (!devices.length) throw new Error("ผู้ป่วยรายนี้ยังไม่มีอุปกรณ์");
     for (const d of devices) {
       const demoKeys = JSON.parse(localStorage.getItem("pc2_demo_v3") || "{}").device_keys || { "body-01": "demo", "foot-01": "demo" };
-      await DB.rpc("ingest_reading", { p_device_id: d.id, p_device_key: demoKeys[d.id], ...(d.kind === "body" ? { p_back: SIM.back, p_sacrum: SIM.sacrum, p_knee: SIM.knee, p_moisture: SIM.moisture } : { p_heel: SIM.heel, p_ankle: SIM.ankle }) });
+      await DB.rpc("ingest_reading", { p_device_id: d.id, p_device_key: demoKeys[d.id], ...(d.kind === "body" ? { p_back: SIM.back, p_sacrum: SIM.sacrum, p_knee: SIM.knee } : { p_heel: SIM.heel, p_ankle: SIM.ankle }) });
     }
   };
   const stop = () => { clearInterval(SIM.timer); SIM.timer = null; };

@@ -10,7 +10,7 @@
       ? form([{ n: "full_name", label: "ชื่อ-นามสกุล", required: true, wide: true, maxlength: 100 }, { n: "email", label: "อีเมล", type: "email", required: true, wide: true }, { n: "phone", label: "เบอร์โทรศัพท์", type: "tel", wide: true }, { n: "password", label: "รหัสผ่าน (อย่างน้อย 8 ตัว)", type: "password", required: true, wide: true }], "สมัครสมาชิก",
         async (d) => { if (d.password.length < 8) throw new Error("รหัสผ่านต้องมีอย่างน้อย 8 ตัว"); toast(await DB.signUp(d)); authScreen(false); })
       : form([{ n: "email", label: "อีเมล", type: "email", required: true, wide: true }, { n: "password", label: "รหัสผ่าน", type: "password", required: !demo, wide: true }], "เข้าสู่ระบบ", async (d) => { await DB.signIn(d.email, d.password); await DB.rpc("log_access"); await start(); });
-    set(root, h("div", { class: "auth" }, h("div", { class: "hero" }, h("h1", {}, "Pressure Care"), h("p", {}, "หมอนอัจฉริยะตัว L และหมอนรองเท้า ติดตามแรงกด ความเปียกชื้น และแจ้งเตือนพลิกตะแคงตัว")),
+    set(root, h("div", { class: "auth" }, h("div", { class: "hero" }, h("h1", {}, "Pressure Care"), h("p", {}, "หมอนอัจฉริยะตัว L และหมอนรองเท้า ติดตามแรงกดและแจ้งเตือนพลิกตะแคงตัว")),
       h("div", { class: "card" }, h("h2", {}, register ? "สมัครสมาชิก" : "เข้าสู่ระบบ"),
         register ? h("p", { class: "note" }, `พยาบาล: ใช้อีเมล @${NURSE_DOMAIN} แล้วแอดมินพยาบาลจะตรวจสิทธิ์ · ผู้ป่วยและญาติ: ใช้อีเมลทั่วไป เช่น Gmail`) : null, f,
         h("button", { class: "link", onclick: () => authScreen(!register) }, register ? "มีบัญชีแล้ว เข้าสู่ระบบ" : "ยังไม่มีบัญชี สมัครสมาชิก"),

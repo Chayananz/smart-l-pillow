@@ -30,6 +30,7 @@
         let q = sb.from(table).select("*");
         for (const [k, v] of Object.entries(o.eq || {})) q = q.eq(k, v);
         for (const k of o.isNull || []) q = q.is(k, null);
+        if (table === "alerts") q = q.neq("type", "wet");   // moisture feature removed; hide old rows
         if (o.order) q = q.order(o.order, { ascending: !!o.asc });
         return ok(await q.limit(o.limit || 500));
       },
@@ -64,8 +65,8 @@
       for (let h = 30 * 24; h > 0; h -= 1) {
         const side = Math.floor(h / 2) % 2;
         const w = (a) => Math.max(0, Math.round(a + Math.sin(h / 3) * 120 + (h % 7) * 15));
-        readings.push({ id: uid(), device_id: "body-01", patient_id: p1, at: iso(now - h * 3600000), back: w(side ? 900 : 300), sacrum: w(side ? 1400 : 500), knee: w(400), heel: null, ankle: null, moisture: h % 11 === 0 ? 2800 : w(500) });
-        readings.push({ id: uid(), device_id: "foot-01", patient_id: p1, at: iso(now - h * 3600000), back: null, sacrum: null, knee: null, heel: w(side ? 800 : 250), ankle: w(side ? 300 : 750), moisture: null });
+        readings.push({ id: uid(), device_id: "body-01", patient_id: p1, at: iso(now - h * 3600000), back: w(side ? 900 : 300), sacrum: w(side ? 1400 : 500), knee: w(400), heel: null, ankle: null });
+        readings.push({ id: uid(), device_id: "foot-01", patient_id: p1, at: iso(now - h * 3600000), back: null, sacrum: null, knee: null, heel: w(side ? 800 : 250), ankle: w(side ? 300 : 750) });
       }
       const patient = (id, hn, name, extra) => Object.assign({ id, hn, full_name: name, birth_date: "1950-01-01", gender: "ชาย", ward: "อายุรกรรม", room: "301", bed: "A", admitted_on: iso(now - 5 * 864e5).slice(0, 10), diagnosis: "ข้อมูลสมมติ", wound_site: "", wound_stage: "", assigned_nurse: n, user_id: null, status: "active", turn_interval_min: 120, last_turn_at: null, turn_due_at: iso(now + 120 * MIN), created_at: iso() }, extra);
       return {
@@ -76,7 +77,7 @@
           { id: n, email: "nurse@demo.local", full_name: "พยาบาล ตัวอย่าง", phone: "", role: "nurse" },
           { id: pu, email: "patient@demo.local", full_name: "ผู้ป่วย ทดสอบหนึ่ง", phone: "", role: "patient" }],
         patients: [patient(p1, "HN-0001", "ผู้ป่วย ทดสอบหนึ่ง", { user_id: pu }), patient(p2, "HN-0002", "ผู้ป่วย ทดสอบสอง", { room: "302", bed: "B", gender: "หญิง" })],
-        relatives: [], signup_rules: [{ id: 1, nurse_domain: NURSE_DOMAIN, auto_nurse: false }], settings: [{ id: 1, pressure_on: 600, moisture_wet: 2000, wet_confirm_sec: 5, offline_sec: 60 }],
+        relatives: [], signup_rules: [{ id: 1, nurse_domain: NURSE_DOMAIN, auto_nurse: false }], settings: [{ id: 1, pressure_on: 600, offline_sec: 60 }],
         devices: [{ id: "body-01", kind: "body", patient_id: p1, last_seen: null, latest: {}, state: {} }, { id: "foot-01", kind: "foot", patient_id: p1, last_seen: null, latest: {}, state: {} }],
         device_keys: { "body-01": "demo", "foot-01": "demo" },
         readings, alerts: [], nursing_records: [], wounds: [], braden: [],
@@ -118,7 +119,7 @@
         if (!d || db.device_keys[d.id] !== a.p_device_key) throw new Error("invalid device");
         const s = db.settings[0], now = Date.now();
         const v = {};
-        (d.kind === "body" ? ["back", "sacrum", "knee", "moisture"] : ["heel", "ankle"]).forEach((k) => {
+        (d.kind === "body" ? ["back", "sacrum", "knee"] : ["heel", "ankle"]).forEach((k) => {
           const x = a["p_" + k]; if (x === undefined || x === null) return;
           if (x < 0 || x > 4095) throw new Error("value out of range"); v[k] = x;
         });
@@ -126,19 +127,13 @@
         if (!d.last_seen || now - Date.parse(d.last_seen) > s.offline_sec * 1000) st = {};
         const p = db.patients.find((x) => x.id === d.patient_id && x.status === "active");
         if (p) {
-          db.readings.push(Object.assign({ id: uid(), device_id: d.id, patient_id: p.id, at: iso(), back: null, sacrum: null, knee: null, heel: null, ankle: null, moisture: null }, v));
+          db.readings.push(Object.assign({ id: uid(), device_id: d.id, patient_id: p.id, at: iso(), back: null, sacrum: null, knee: null, heel: null, ankle: null }, v));
           for (const pt of Object.keys(POINTS)) {
             if (v[pt] === undefined) continue;
             if (v[pt] >= s.pressure_on) {
               st[pt] = st[pt] || iso(now);
               if (now - Date.parse(st[pt]) >= p.turn_interval_min * MIN) raise(db, p.id, "pressure", pt, "มีแรงกดต่อเนื่องนานเกินกำหนดที่" + POINTS[pt]);
             } else delete st[pt];
-          }
-          if (v.moisture !== undefined) {
-            if (v.moisture >= s.moisture_wet) {
-              st.wet = st.wet || iso(now);
-              if (now - Date.parse(st.wet) >= s.wet_confirm_sec * 1000) raise(db, p.id, "wet", "", "ตรวจพบความเปียกชื้น (ปัสสาวะ/อุจจาระ) กรุณาตรวจ ทำความสะอาด และเปลี่ยนผ้าอ้อม");
-            } else delete st.wet;
           }
           checkTurn(db, p);
         }
@@ -178,11 +173,11 @@
         db.readings.filter((r) => r.patient_id === a.p_patient && can(db, r.patient_id) && Date.parse(r.at) >= from).forEach((r) => {
           const t = Math.floor(Date.parse(r.at) / size) * size;
           const o = b[t] || (b[t] = {});
-          ["back", "sacrum", "knee", "heel", "ankle", "moisture"].forEach((k) => { if (r[k] !== null) (o[k] || (o[k] = [])).push(r[k]); });
+          ["back", "sacrum", "knee", "heel", "ankle"].forEach((k) => { if (r[k] !== null) (o[k] || (o[k] = [])).push(r[k]); });
         });
         return Object.keys(b).sort((x, y) => x - y).map((t) => {
           const row = { at: iso(Number(t)) };
-          ["back", "sacrum", "knee", "heel", "ankle", "moisture"].forEach((k) => { const l = b[t][k]; row[k] = l ? Math.round(l.reduce((s, x) => s + x, 0) / l.length) : null; });
+          ["back", "sacrum", "knee", "heel", "ankle"].forEach((k) => { const l = b[t][k]; row[k] = l ? Math.round(l.reduce((s, x) => s + x, 0) / l.length) : null; });
           return row;
         });
       }
@@ -215,9 +210,8 @@
         else {
           if (row.result === "turned") p.last_turn_at = iso();
           p.turn_due_at = iso(Date.now() + p.turn_interval_min * MIN);
-          open.filter((a) => a.type !== "wet").forEach(close); clear(Object.keys(POINTS));
+          open.forEach(close); clear(Object.keys(POINTS));
         }
-        if (row.cleaned_wet) { open.filter((a) => a.type === "wet").forEach(close); clear(["wet"]); }
       }
     }
     // family (patient accounts) may add these for their own patient; the rest is nurse only
@@ -244,6 +238,7 @@
         let rows = db[table].filter((r) => visible(db, table, r));
         for (const [k, v] of Object.entries(o.eq || {})) rows = rows.filter((r) => r[k] === v);
         for (const k of o.isNull || []) rows = rows.filter((r) => r[k] === null || r[k] === undefined);
+        if (table === "alerts") rows = rows.filter((r) => r.type !== "wet");
         if (o.order) rows = rows.slice().sort((a, b) => String(a[o.order]).localeCompare(String(b[o.order])) * (o.asc ? 1 : -1));
         return JSON.parse(JSON.stringify(rows.slice(0, o.limit || 500)));
       },
