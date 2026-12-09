@@ -233,7 +233,7 @@ const PAGES = {
     const p = ctx.patient, list = h("div");
     const load = async () => set(list, table(["กำหนดเวลา", "งาน", "รายละเอียด", "ผู้บันทึก", "สถานะ"], (await DB.list("schedules", { eq: { patient_id: p.id }, order: "due_at", asc: true })).map((s) => [fmt(s.due_at), s.task, s.detail || "-", who(s.recorder_name, s.recorder_role),
       s.done_at ? badge("เสร็จ " + fmt(s.done_at) + (s.done_by ? " โดย " + s.done_by : ""), "ok") : ctx.canEdit ? h("button", { class: "btn small primary", onclick: () => run(async () => { await DB.update("schedules", s.id, { done_at: new Date().toISOString() }); await load(); }) }, "ทำแล้ว") : badge("รอดำเนินการ", "warn")]), "ยังไม่มีตารางการดูแล"));
-    const f = ctx.canEdit ? card("เพิ่มตารางการดูแล: " + p.full_name, form([{ n: "task", label: "ประเภทงาน", type: "select", options: ["พลิกตะแคงตัว", "ทำแผล", "ดูแลผิวหนัง", "ประเมินแผล", "อื่น ๆ"].map((x) => [x, x]) }, { n: "due_at", label: "กำหนดเวลา", type: "datetime-local", required: true }, { n: "detail", label: "รายละเอียด", wide: true }], "เพิ่ม",
+    const f = ctx.canEdit ? card("เพิ่มตารางการดูแล: " + p.full_name, form([{ n: "task", label: "ประเภทงาน", type: "select", options: ["พลิกตะแคงตัว", "ทำแผล / ดูแลผิวหนัง / ประเมินแผล"].map((x) => [x, x]) }, { n: "due_at", label: "กำหนดเวลา", type: "datetime-local", required: true }, { n: "detail", label: "รายละเอียด", wide: true }], "เพิ่ม",
       async (d, el) => { await DB.insert("schedules", { ...d, due_at: new Date(d.due_at).toISOString(), patient_id: p.id }); el.reset(); await load(); })) : null;
     set(root, f, card("ตารางการดูแล", list)); await load();
   },
