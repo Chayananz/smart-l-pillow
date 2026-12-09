@@ -218,15 +218,15 @@ const PAGES = {
     const risk = (t) => (t <= 9 ? ["เสี่ยงสูงมาก", "bad"] : t <= 12 ? ["เสี่ยงสูง", "bad"] : t <= 14 ? ["เสี่ยงปานกลาง", "warn"] : t <= 18 ? ["เสี่ยงเล็กน้อย", "warn"] : ["ไม่พบความเสี่ยง", "ok"]);
     const load = async () => {
       const rows = await DB.list("braden", { eq: { patient_id: p.id }, order: "assessed_at" });
-      set(history, table(["วันที่", "ผู้บันทึก", "รับความรู้สึก", "ความชื้น", "กิจกรรม", "เคลื่อนไหว", "โภชนาการ", "เสียดสี", "รวม", "ระดับ"], rows.map((r) => [fmt(r.assessed_at), who(r.recorder_name, r.recorder_role), r.sensory, r.moisture, r.activity, r.mobility, r.nutrition, r.friction, r.total, badge(...risk(r.total))])));
+      set(history, table(["วันที่", "ผู้บันทึก", "รับความรู้สึก", "ความชื้น", "กิจกรรม", "เคลื่อนไหว", "โภชนาการ", "รวม", "ระดับ"], rows.map((r) => [fmt(r.assessed_at), who(r.recorder_name, r.recorder_role), r.sensory, r.moisture, r.activity, r.mobility, r.nutrition, r.total, badge(...risk(r.total))])));
     };
     const q = (n, label, opts) => ({ n, label, type: "select", num: true, required: true, wide: true, options: [["", "เลือก"], ...opts.map((o, i) => [i + 1, `${i + 1} - ${o}`])] });
     const f = ctx.canEdit ? card("แบบประเมินความเสี่ยงแผลกดทับ: " + p.full_name, form([
       q("sensory", "การรับความรู้สึก", ["จำกัดทั้งหมด", "จำกัดมาก", "จำกัดเล็กน้อย", "ไม่บกพร่อง"]), q("moisture", "ความเปียกชื้นของผิวหนัง", ["เปียกชื้นตลอดเวลา", "เปียกชื้นบ่อยมาก", "เปียกชื้นเป็นครั้งคราว", "ไม่ค่อยเปียกชื้น"]),
       q("activity", "การทำกิจกรรม", ["อยู่บนเตียงตลอด", "นั่งเก้าอี้ได้", "เดินได้เป็นครั้งคราว", "เดินได้บ่อย"]), q("mobility", "การเคลื่อนไหว", ["เคลื่อนไหวไม่ได้", "จำกัดมาก", "จำกัดเล็กน้อย", "ไม่จำกัด"]),
-      q("nutrition", "โภชนาการ", ["แย่มาก", "อาจไม่เพียงพอ", "เพียงพอ", "ดีมาก"]), q("friction", "แรงเสียดทานและแรงเฉือน", ["เป็นปัญหา", "อาจเป็นปัญหา", "ไม่เป็นปัญหา"])], "บันทึกคะแนน",
+      q("nutrition", "โภชนาการ", ["แย่มาก", "อาจไม่เพียงพอ", "เพียงพอ", "ดีมาก"])], "บันทึกคะแนน",
       async (d, el) => { await DB.insert("braden", { ...d, patient_id: p.id }); el.reset(); toast("บันทึกคะแนนแล้ว"); await load(); })) : null;
-    set(root, f, card("ประวัติคะแนน (6–23 ยิ่งต่ำยิ่งเสี่ยง)", history)); await load();
+    set(root, f, card("ประวัติคะแนน (5–20 ยิ่งต่ำยิ่งเสี่ยง)", history)); await load();
   },
 
   async schedules(root, ctx) {
