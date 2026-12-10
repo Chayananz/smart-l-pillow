@@ -18,12 +18,13 @@ async function sensorSnapshot(pid, devices, s) {
 }
 const tiles = (snap) => h("div", { class: "tiles" }, snap.map((t) => h("div", { class: "tile " + t.level }, h("small", {}, t.label), h("strong", {}, t.value ?? "—"), h("span", {}, t.text))));
 const turnText = (p) => { const d = Date.parse(p.turn_due_at) - Date.now(); return d > 0 ? badge("พลิกตัวในอีก " + dur(d), "ok") : badge("เลยเวลาพลิกตัว " + dur(d), "bad"); };
-const alertList = (alerts, patients, ctx) => table(["เวลา", "ผู้ป่วย", "การแจ้งเตือน", "สถานะ"], alerts.map((a) => {
+const alertList = (alerts, patients, ctx, refresh) => table(["เวลา", "ผู้ป่วย", "การแจ้งเตือน", "สถานะ", ""], alerts.map((a) => {
   const p = patients.find((x) => x.id === a.patient_id);
   return [fmt(a.created_at), p ? p.full_name : "-", a.message,
     a.resolved_at ? badge("ดูแลแล้ว: " + (a.resolved_by || ""), "ok") : h("div", { class: "row" }, a.escalated ? badge(ctx.nurse ? "ส่งต่อหัวหน้าเวรแล้ว" : "รอพยาบาลดู", "warn") : badge("รอการดูแล", "bad"),
       ctx.canEdit ? [h("button", { class: "btn small primary", onclick: () => ctx.turned(a.patient_id) }, "พลิกตัวแล้ว"),
-        h("button", { class: "btn small", onclick: () => ctx.go("records", a.patient_id) }, "บันทึกการดูแล")] : null)];
+        h("button", { class: "btn small", onclick: () => ctx.go("records", a.patient_id) }, "บันทึกการดูแล")] : null),
+    ctx.canEdit ? h("button", { class: "btn small danger", title: "ลบการแจ้งเตือนนี้", onclick: () => confirm("ลบการแจ้งเตือนนี้?") && run(async () => { await DB.remove("alerts", a.id); await refresh(); }) }, "✕") : null];
 }), "ไม่มีการแจ้งเตือน");
 
 // who made an entry; family entries are marked so nurses can spot them
@@ -103,7 +104,7 @@ const PAGES = {
           h("small", {}, `HN ${p.hn} · ห้อง ${p.room || "-"} เตียง ${p.bed || "-"}`), turnText(p), tiles(await sensorSnapshot(p.id, devices, s)));
       }));
       set(cards, list.length ? list : empty("ยังไม่มีผู้ป่วย เพิ่มได้ที่เมนูข้อมูลผู้ป่วย"));
-      set(alerts, alertList(open, patients, ctx));
+      set(alerts, alertList(open, patients, ctx, refresh));
       if (ctx.familyOn && ticks++ % 5 === 0) set(family, await familyFeed(ctx));
     };
     await refresh(); return refresh;
@@ -126,7 +127,7 @@ const PAGES = {
         h("div", { class: "row between" }, turnText(p), h("small", {}, `รอบพลิกตัว ${p.turn_interval_min} นาที · พลิกล่าสุด ${fmt(p.last_turn_at)}`)),
         tiles(await sensorSnapshot(p.id, devices, s)),
         h("p", { class: "note" }, "ตัวเลขเป็นค่าดิบจากเซ็นเซอร์ (0–4095) ยังไม่ได้สอบเทียบ และไม่ใช่การประเมินทางการแพทย์")),
-        card("การแจ้งเตือน", alertList(open, [p], ctx)));
+        card("การแจ้งเตือน", alertList(open, [p], ctx, refresh)));
     };
     await refresh(); await drawTrend();
     let n = 0; return async () => { await refresh(); if (++n % 10 === 0) await drawTrend(); };
@@ -134,7 +135,7 @@ const PAGES = {
 
   async alerts(root, ctx) {
     const box = h("div"); set(root, card("ประวัติการแจ้งเตือน", box));
-    const refresh = async () => { const [a, p] = await Promise.all([DB.list("alerts", { order: "created_at", limit: 100 }), DB.list("patients")]); set(box, alertList(a, p, ctx)); };
+    const refresh = async () => { const [a, p] = await Promise.all([DB.list("alerts", { order: "created_at", limit: 100 }), DB.list("patients")]); set(box, alertList(a, p, ctx, refresh)); };
     await refresh(); return refresh;
   },
 
@@ -256,9 +257,10 @@ const PAGES = {
     const list = h("div"), key = h("div");
     const refresh = async () => {
       const [d, [s]] = await Promise.all([DB.list("devices", { order: "id", asc: true }), DB.list("settings")]);
-      set(list, table(["รหัส", "ชนิด", "ผู้ป่วย", "ล่าสุด", "ค่าล่าสุด"], d.map((x) => [x.id, x.kind === "body" ? "หมอนตัว L" : "หมอนเท้า", ctx.patients.find((p) => p.id === x.patient_id)?.full_name || "-",
+      set(list, table(["รหัส", "ชนิด", "ผู้ป่วย", "ล่าสุด", "ค่าล่าสุด", ""], d.map((x) => [x.id, x.kind === "body" ? "หมอนตัว L" : "หมอนเท้า", ctx.patients.find((p) => p.id === x.patient_id)?.full_name || "-",
         h("div", {}, badge(x.last_seen && Date.now() - Date.parse(x.last_seen) <= s.offline_sec * 1000 ? "ออนไลน์" : "ออฟไลน์", x.last_seen && Date.now() - Date.parse(x.last_seen) <= s.offline_sec * 1000 ? "ok" : ""), " ", fmt(x.last_seen)),
-        Object.entries(x.latest || {}).filter(([k]) => k !== "moisture").map(([k, v]) => `${k}=${v}`).join(" ") || "-"]), "ยังไม่มีอุปกรณ์"));
+        Object.entries(x.latest || {}).filter(([k]) => k !== "moisture").map(([k, v]) => `${k}=${v}`).join(" ") || "-",
+        h("button", { class: "btn small danger", title: "ลบอุปกรณ์นี้", onclick: () => confirm("ลบอุปกรณ์นี้ออกจากระบบ? (ประวัติค่าที่เคยส่งจะยังอยู่ แต่กุญแจเดิมจะใช้ส่งข้อมูลต่อไม่ได้)") && run(async () => { await DB.remove("devices", x.id); await refresh(); }) }, "✕")]), "ยังไม่มีอุปกรณ์"));
     };
     const [settings] = await DB.list("settings");
     set(root, card("อุปกรณ์", list),
@@ -299,7 +301,8 @@ const PAGES = {
     function draw() {
       const q = search.value.trim().toLowerCase();
       const rows = people.filter((u) => (!filter.value || u.role === filter.value) && (!q || `${u.full_name} ${u.email}`.toLowerCase().includes(q)));
-      set(list, table(["ชื่อ", "อีเมล", "โทรศัพท์", "บทบาท", "ผูกกับผู้ป่วย"], rows.map((u) => [name(u), u.email || "-", u.phone || "-", roleSelect(u), patients.find((p) => p.user_id === u.id)?.full_name || "-"]), "ไม่พบบัญชี"));
+      set(list, table(["ชื่อ", "อีเมล", "โทรศัพท์", "บทบาท", "ผูกกับผู้ป่วย", ""], rows.map((u) => [name(u), u.email || "-", u.phone || "-", roleSelect(u), patients.find((p) => p.user_id === u.id)?.full_name || "-",
+        u.id === ctx.user.id ? null : h("button", { class: "btn small danger", title: "ลบบัญชีนี้", onclick: () => confirm(`ลบบัญชี ${name(u)} (${u.email}) ออกจากระบบ? การกระทำนี้ย้อนกลับไม่ได้`) && run(async () => { await DB.remove("profiles", u.id); await load(true); }) }, "✕")]), "ไม่พบบัญชี"));
     }
     async function load(force) {
       const [a, b, c] = await Promise.all([DB.list("profiles", { order: "email", asc: true }), DB.list("patients"), DB.list("signup_rules")]);
@@ -329,7 +332,9 @@ const PAGES = {
   async account(root, ctx) {
     set(root, card("บัญชีของฉัน", h("dl", { class: "info" }, [["ชื่อ", ctx.user.full_name || "-"], ["อีเมล", ctx.user.email], ["โทรศัพท์", ctx.user.phone || "-"], ["สิทธิ์", ROLES[ctx.user.role]]].map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => ctx.logout() }, "ออกจากระบบ"),
-        DB.mode === "demo" ? h("button", { class: "btn danger", onclick: () => { if (confirm("ลบข้อมูลทดลองทั้งหมดและเริ่มใหม่?")) { DB.reset(); location.reload(); } } }, "รีเซ็ตข้อมูลทดลอง") : null)));
+        DB.mode === "demo" ? h("button", { class: "btn danger", onclick: () => { if (confirm("ลบข้อมูลทดลองทั้งหมดและเริ่มใหม่?")) { DB.reset(); location.reload(); } } }, "รีเซ็ตข้อมูลทดลอง") : null)),
+      card("แก้ไขข้อมูลส่วนตัว", form([{ n: "full_name", label: "ชื่อ-นามสกุล", required: true }, { n: "phone", label: "โทรศัพท์", type: "tel" }], "บันทึกการแก้ไข",
+        async (d) => { await DB.update("profiles", ctx.user.id, d); toast("บันทึกข้อมูลแล้ว"); await ctx.restart(); }, ctx.user)));
   }
 };
 const STAGES = ["Stage 1", "Stage 2", "Stage 3", "Stage 4", "Unstageable", "Deep Tissue Injury"];
