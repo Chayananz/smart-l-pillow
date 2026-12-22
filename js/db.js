@@ -68,7 +68,7 @@
         readings.push({ id: uid(), device_id: "body-01", patient_id: p1, at: iso(now - h * 3600000), back: w(side ? 900 : 300), sacrum: w(side ? 1400 : 500), knee: w(400), heel: null, ankle: null });
         readings.push({ id: uid(), device_id: "foot-01", patient_id: p1, at: iso(now - h * 3600000), back: null, sacrum: null, knee: null, heel: w(side ? 800 : 250), ankle: w(side ? 300 : 750) });
       }
-      const patient = (id, hn, name, extra) => Object.assign({ id, hn, full_name: name, birth_date: "1950-01-01", gender: "ชาย", ward: "อายุรกรรม", room: "301", bed: "A", admitted_on: iso(now - 5 * 864e5).slice(0, 10), diagnosis: "ข้อมูลสมมติ", wound_site: "", wound_stage: "", assigned_nurse: n, user_id: null, status: "active", turn_interval_min: 120, last_turn_at: null, turn_due_at: iso(now + 120 * MIN), created_at: iso() }, extra);
+      const patient = (id, hn, name, extra) => Object.assign({ id, hn, full_name: name, age: 75, gender: "ชาย", weight_kg: 58, height_cm: 160, admitted_on: iso(now - 5 * 864e5).slice(0, 10), diagnosis: "ข้อมูลสมมติ", wound_site: "", wound_stage: "", assigned_nurse: n, user_id: null, status: "active", turn_interval_min: 120, last_turn_at: null, turn_due_at: iso(now + 120 * MIN), created_at: iso() }, extra);
       return {
         session: null,
         profiles: [
@@ -76,7 +76,7 @@
           { id: st, email: "student@" + NURSE_DOMAIN, full_name: "นักศึกษา รออนุมัติ", phone: "", role: "patient", nurse_request: true, created_at: iso() },
           { id: n, email: "nurse@demo.local", full_name: "พยาบาล ตัวอย่าง", phone: "", role: "nurse" },
           { id: pu, email: "patient@demo.local", full_name: "ผู้ป่วย ทดสอบหนึ่ง", phone: "", role: "patient" }],
-        patients: [patient(p1, "HN-0001", "ผู้ป่วย ทดสอบหนึ่ง", { user_id: pu }), patient(p2, "HN-0002", "ผู้ป่วย ทดสอบสอง", { room: "302", bed: "B", gender: "หญิง" })],
+        patients: [patient(p1, "HN-0001", "ผู้ป่วย ทดสอบหนึ่ง", { user_id: pu }), patient(p2, "HN-0002", "ผู้ป่วย ทดสอบสอง", { age: 68, gender: "หญิง" })],
         relatives: [], signup_rules: [{ id: 1, nurse_domain: NURSE_DOMAIN, auto_nurse: false }], settings: [{ id: 1, pressure_on: 600, offline_sec: 60 }],
         devices: [{ id: "body-01", kind: "body", patient_id: p1, last_seen: null, latest: {}, state: {} }, { id: "foot-01", kind: "foot", patient_id: p1, last_seen: null, latest: {}, state: {} }],
         device_keys: { "body-01": "demo", "foot-01": "demo" },
