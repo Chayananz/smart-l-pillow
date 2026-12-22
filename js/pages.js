@@ -170,13 +170,13 @@ const PAGES = {
     const p = ctx.patient, history = h("div");
     const load = async () => set(history, table(["วันและเวลา", "ผู้บันทึก", "ผลการประเมิน", "การดูแล", "บันทึก", "ภาพ"], (await DB.list("nursing_records", { eq: { patient_id: p.id }, order: "assessed_at" })).map((r) => [
       fmt(r.assessed_at), who(r.nurse_name, r.recorder_role), resultText(r) + (r.position ? ` (${r.position})` : ""),
-      [r.dressing && "ทำแผล/เปลี่ยนวัสดุปิดแผล", r.skin_care && "ดูแลผิวหนัง", r.relief_device && "ใช้อุปกรณ์ลดแรงกด"].filter(Boolean).join(", ") || "-",
+      [r.dressing && "ทำแผล/เปลี่ยนวัสดุปิดแผล", r.skin_care && "ดูแลผิวหนัง"].filter(Boolean).join(", ") || "-",
       r.note || "-", photoBtn(r.photo_path) || "-"]), "ยังไม่มีประวัติการดูแล"));
     const f = ctx.canEdit ? card("บันทึกการดูแล: " + p.full_name, ctx.nurse ? null : h("p", { class: "note" }, "พยาบาลจะเห็นบันทึกเมื่อเปิดเว็บ หากเร่งด่วนให้โทรหาเจ้าหน้าที่โดยตรง"), form([
       { n: "result", label: "ผลการตรวจประเมิน", type: "select", required: true, wide: true, options: [["", "เลือกผล"], ...Object.entries(RESULT).map(([v, l]) => [v, v === "escalated" && !ctx.nurse ? "ขอให้พยาบาลช่วยดู" : l])] },
       { n: "position", label: "ท่านอนหลังปรับ", type: "select", options: [["", "ไม่ระบุ"], ...["ตะแคงซ้าย", "ตะแคงขวา", "นอนหงาย", "กึ่งนั่ง"].map((x) => [x, x])] },
       { n: "dressing", label: "ทำแผล / เปลี่ยนวัสดุปิดแผล", type: "checkbox" },
-      { n: "skin_care", label: "ดูแลผิวหนัง", type: "checkbox" }, { n: "relief_device", label: "ใช้อุปกรณ์ลดแรงกดทับ", type: "checkbox" },
+      { n: "skin_care", label: "ดูแลผิวหนัง", type: "checkbox" },
       { n: "note", label: "บันทึกการติดตามผล", type: "textarea", wide: true }, { n: "photo", label: "ภาพยืนยันการดูแล", type: "file", wide: true }], "บันทึก",
       async (d, el) => {
         const { photo, ...row } = d;
