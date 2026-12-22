@@ -36,7 +36,7 @@ function patientFields(nurses) {   // nurses = list for staff, null for the fami
   return [{ n: "full_name", label: "ชื่อ-นามสกุลผู้ป่วย", required: true }, { n: "age", label: "อายุ (ปี)", type: "number", min: 0, max: 150 },
     { n: "gender", label: "เพศ", type: "select", options: [["", "ไม่ระบุ"], ["ชาย", "ชาย"], ["หญิง", "หญิง"]] },
     { n: "weight_kg", label: "น้ำหนัก (กก.)", type: "number", min: 0, max: 500, step: 0.1 }, { n: "height_cm", label: "ส่วนสูง (ซม.)", type: "number", min: 0, max: 300, step: 0.1 },
-    { n: "admitted_on", label: "วันที่เริ่มใช้งาน", type: "date" }, { n: "wound_site", label: "ตำแหน่งแผลกดทับ", type: "select", options: [["", "เลือกตำแหน่ง"], ...["ก้นกบ", "หลัง", "หลังเข่า", "ส้นเท้าซ้าย", "ส้นเท้าขวา", "ตาตุ่มซ้าย", "ตาตุ่มขวา", "สะโพกซ้าย", "สะโพกขวา", "ข้อศอก", "ท้ายทอย", "อื่น ๆ"].map((x) => [x, x])] },
+    { n: "admitted_on", label: "วันที่เริ่มใช้งาน", type: "date" }, { n: "wound_site", label: "ตำแหน่งแผลกดทับ", type: "select", options: [["", "เลือกตำแหน่ง"], ...["หลัง", "ก้นกบ", "เข่า", "ตาตุ่ม"].map((x) => [x, x])] },
     { n: "wound_stage", label: "ระดับความรุนแรง", type: "select", options: [["", "ไม่มี / ไม่ระบุ"], ...STAGES.map((x) => [x, x])] },
     ...(staff ? [{ n: "assigned_nurse", label: "พยาบาลผู้ดูแล", type: "select", options: [["", "ยังไม่มอบหมาย"], ...nurses] },
       { n: "turn_interval_min", label: "รอบพลิกตัว (นาที) ใช้ 1 เมื่อทดสอบ", type: "number", min: 1, max: 720, required: true, def: 120 },
