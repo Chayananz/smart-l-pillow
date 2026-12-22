@@ -1,12 +1,12 @@
 /* Pages. Each page: async (root, ctx) => optional refresh function (called every few seconds). */
 const RESULT = { turned: "ตรวจแล้ว ปรับท่านอนเรียบร้อย", no_turn_needed: "ตรวจแล้ว ไม่จำเป็นต้องปรับท่า", escalated: "ส่งต่อพยาบาลหัวหน้าเวร" };
 const resultText = (r) => (r.result === "escalated" && r.recorder_role === "patient" ? "ขอให้พยาบาลช่วยดู" : RESULT[r.result]);
-const SENSORS = [["back", "หลัง", "#2f6fd0"], ["sacrum", "ก้นกบ", "#d9484a"], ["heel", "ส้นเท้า", "#b9770e"], ["ankle", "ตาตุ่ม", "#c2408a"]];
+const SENSORS = [["back", "หลัง", "#2f6fd0"], ["sacrum", "ก้นกบ", "#d9484a"], ["knee", "เข่า", "#12936f"], ["ankle", "ตาตุ่ม", "#c2408a"]];
 
 async function sensorSnapshot(pid, devices, s) {
   const now = Date.now();
   return SENSORS.map(([key, label]) => {
-    const d = devices.find((x) => x.patient_id === pid && x.kind === (key === "heel" || key === "ankle" ? "foot" : "body"));
+    const d = devices.find((x) => x.patient_id === pid && x.kind === (key === "ankle" ? "foot" : "body"));
     if (!d) return { key, label, level: "off", text: "ยังไม่ผูกอุปกรณ์" };
     if (!d.last_seen || now - Date.parse(d.last_seen) > s.offline_sec * 1000) return { key, label, level: "off", text: "ออฟไลน์", value: null };
     const value = d.latest[key];
@@ -264,7 +264,7 @@ const PAGES = {
     };
     const [settings] = await DB.list("settings");
     set(root, card("อุปกรณ์", list),
-      card("ลงทะเบียนอุปกรณ์ / ออกกุญแจใหม่", form([{ n: "id", label: "รหัสอุปกรณ์", required: true, ph: "body-01" }, { n: "kind", label: "ชนิด", type: "select", options: [["body", "หมอนตัว L (หลัง ก้นกบ)"], ["foot", "หมอนเท้า (ส้นเท้า ตาตุ่ม)"]] }, { n: "patient", label: "ใช้กับผู้ป่วย", type: "select", options: ctx.patients.map((p) => [p.id, p.full_name]) }], "สร้างกุญแจ",
+      card("ลงทะเบียนอุปกรณ์ / ออกกุญแจใหม่", form([{ n: "id", label: "รหัสอุปกรณ์", required: true, ph: "body-01" }, { n: "kind", label: "ชนิด", type: "select", options: [["body", "หมอนตัว L (หลัง ก้นกบ เข่า)"], ["foot", "หมอนเท้า (ตาตุ่ม)"]] }, { n: "patient", label: "ใช้กับผู้ป่วย", type: "select", options: ctx.patients.map((p) => [p.id, p.full_name]) }], "สร้างกุญแจ",
         async (d) => {
           if (!confirm("หากรหัสนี้มีอยู่แล้ว กุญแจเดิมจะใช้ไม่ได้ ดำเนินการต่อ?")) return;
           const k = await DB.rpc("register_device", { p_id: d.id, p_kind: d.kind, p_patient: d.patient });
@@ -340,7 +340,7 @@ const PAGES = {
 const STAGES = ["Stage 1", "Stage 2", "Stage 3", "Stage 4", "Unstageable", "Deep Tissue Injury"];
 
 /* demo only: sliders that send values exactly like the ESP32 boards do */
-const SIM = { back: 0, sacrum: 0, heel: 0, ankle: 0, timer: null, pid: null };
+const SIM = { back: 0, sacrum: 0, knee: 0, ankle: 0, timer: null, pid: null };
 function simulator(p) {
   const out = {};
   const send = async () => {
@@ -348,7 +348,7 @@ function simulator(p) {
     if (!devices.length) throw new Error("ผู้ป่วยรายนี้ยังไม่มีอุปกรณ์");
     for (const d of devices) {
       const demoKeys = JSON.parse(localStorage.getItem("pc2_demo_v3") || "{}").device_keys || { "body-01": "demo", "foot-01": "demo" };
-      await DB.rpc("ingest_reading", { p_device_id: d.id, p_device_key: demoKeys[d.id], ...(d.kind === "body" ? { p_back: SIM.back, p_sacrum: SIM.sacrum } : { p_heel: SIM.heel, p_ankle: SIM.ankle }) });
+      await DB.rpc("ingest_reading", { p_device_id: d.id, p_device_key: demoKeys[d.id], ...(d.kind === "body" ? { p_back: SIM.back, p_sacrum: SIM.sacrum, p_knee: SIM.knee } : { p_ankle: SIM.ankle }) });
     }
   };
   const stop = () => { clearInterval(SIM.timer); SIM.timer = null; };
