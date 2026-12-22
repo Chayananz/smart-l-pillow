@@ -34,7 +34,7 @@ const hnError = (ctx) => (e) => { throw /patients_hn_key|HN นี้/.test(e.me
 function patientFields(nurses) {   // nurses = list for staff, null for the family form
   const staff = !!nurses;
   return [{ n: "hn", label: staff ? "รหัสประจำตัวผู้ป่วย (HN)" : "HN (ถ้าไม่ทราบ เว้นว่างได้)", required: staff }, { n: "full_name", label: "ชื่อ-นามสกุลผู้ป่วย", required: true }, { n: "birth_date", label: "วันเกิด", type: "date" },
-    { n: "gender", label: "เพศ", type: "select", options: [["", "ไม่ระบุ"], ["ชาย", "ชาย"], ["หญิง", "หญิง"]] }, { n: "ward", label: "หอผู้ป่วย" }, { n: "room", label: "ห้อง" }, { n: "bed", label: "เตียง" },
+    { n: "gender", label: "เพศ", type: "select", options: [["", "ไม่ระบุ"], ["ชาย", "ชาย"], ["หญิง", "หญิง"]] },
     { n: "admitted_on", label: "วันที่เข้ารับการรักษา", type: "date" }, { n: "wound_site", label: "ตำแหน่งแผลกดทับ" },
     { n: "wound_stage", label: "ระดับความรุนแรง", type: "select", options: [["", "ไม่มี / ไม่ระบุ"], ...STAGES.map((x) => [x, x])] },
     ...(staff ? [{ n: "assigned_nurse", label: "พยาบาลผู้ดูแล", type: "select", options: [["", "ยังไม่มอบหมาย"], ...nurses] },
@@ -141,12 +141,12 @@ const PAGES = {
 
   async patients(root, ctx) {
     if (!ctx.nurse) return myPatient(root, ctx);
-    const list = h("div"), editor = h("div"); const search = h("input", { type: "search", placeholder: "ค้นหาชื่อ HN หรือห้อง" });
+    const list = h("div"), editor = h("div"); const search = h("input", { type: "search", placeholder: "ค้นหาชื่อ หรือ HN" });
     let all = [];
     const draw = () => {
       const q = search.value.trim().toLowerCase();
-      set(list, table(["ชื่อ", "HN", "อายุ / เพศ", "หอ / เตียง", "แผล", "สถานะ", ""], all.filter((p) => !q || [p.full_name, p.hn, p.room, p.ward].join(" ").toLowerCase().includes(q)).map((p) => [
-        p.full_name, p.hn, `${age(p.birth_date)} / ${p.gender || "-"}`, `${p.ward || "-"} / ${p.room || "-"} ${p.bed || ""}`, [p.wound_site, p.wound_stage].filter(Boolean).join(" ") || "-",
+      set(list, table(["ชื่อ", "HN", "อายุ / เพศ", "แผล", "สถานะ", ""], all.filter((p) => !q || [p.full_name, p.hn].join(" ").toLowerCase().includes(q)).map((p) => [
+        p.full_name, p.hn, `${age(p.birth_date)} / ${p.gender || "-"}`, [p.wound_site, p.wound_stage].filter(Boolean).join(" ") || "-",
         badge(p.status === "active" ? "กำลังดูแล" : "ระงับ", p.status === "active" ? "ok" : ""),
         h("button", { class: "btn small", onclick: () => run(() => edit(p)) }, "แก้ไข")])));
     };
